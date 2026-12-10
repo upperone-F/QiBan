@@ -1310,6 +1310,17 @@ button.qc b{position:absolute;right:3px;top:2px;font-size:8px;font-weight:500;op
   <div class="bar2"><button class="sh-ic tap" id="attBtn" aria-label="选照片"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2.5"/><circle cx="7.5" cy="8.5" r="1.4"/><path d="M3.5 14l4-3.5 3 2.5 2.5-2 3.5 3"/></svg></button><textarea id="chIn" rows="1" placeholder="跟他说一句…"></textarea><button class="send tap" id="chSend" aria-label="发送"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button></div>
  </div></div>
  </section>
+ <section class="scr" id="sDiary"><div class="wrap dwrap">
+  <div class="dhd"><button class="sh-back tap" id="dBack" aria-label="回本子"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>本子</button><div class="dtitle"><input id="dTitle" maxlength="40" placeholder="这一天的标题（可不写）" autocomplete="off"><div class="dmeta"><span id="dDateTxt"></span><span id="dSave">已保存</span></div></div></div>
+  <div class="dnav"><button class="tap" id="dPrev" aria-label="前一天">‹</button><input type="date" id="dDate"><button class="tap" id="dNext" aria-label="后一天">›</button><button class="tap" id="dToday">今天</button></div>
+  <div class="dtools"><button class="tap" id="dInvite">@ 邀请角色</button><button class="tap" id="dToBook" title="用这篇日记做手帐">做成手帐</button><button class="tap" id="dHide" aria-pressed="false">隐藏 AI 留言</button><button class="tap" id="dMemory" aria-pressed="false">记忆 · 关</button><button class="tap" id="dHistory">历史</button><button class="tap" id="dDel">删除这天</button></div>
+  <div class="dblocks" id="dBlocks"></div>
+  <button class="dadd tap" id="dAdd">＋ 写一段</button>
+  <div class="dhint">输入 <b>@</b> 邀请角色 · 停一下会自动保存 · AI 只在你邀请时回应一次</div>
+  <div class="dhistory" id="dHistoryPanel"></div>
+ </div>
+ <div class="dpick" id="dPick" role="listbox" aria-label="选择角色"><div class="dpick-h">邀请一位伙伴</div><div id="dPickList"></div><div class="dpick-f">↑↓ 选 · Enter 确认 · Esc 关闭</div></div>
+ </section>
 </div>
 <div class="app" id="app">
 <header class="top">
@@ -1471,6 +1482,76 @@ button.qc b{position:absolute;right:3px;top:2px;font-size:8px;font-weight:500;op
    <h5>贴在纸上的</h5><div id="tuneStk"></div>
    <div class="tuneact"><button class="tap" id="tuneQuote">去挑引用</button><button class="tap" id="tuneTray">去贴纸栏</button></div></div>
  </div></div>
+<style id="diaryStyle">
+/* ---- 日记 mode：以写字为主，AI 留言只是夹在中间的便条 ---- */
+#sDiary .dwrap{max-width:520px;padding-bottom:56px}
+#sDiary .dhd{display:flex;align-items:center;gap:10px;min-height:46px}
+#sDiary .dhd .sh-back{font-size:12px;white-space:nowrap;padding:0}
+#sDiary .dtitle{flex:1;min-width:0}
+#sDiary .dtitle input{width:100%;border:0;outline:0;background:transparent;color:var(--ink);font:600 20px/1.3 var(--serif);padding:2px 0}
+#sDiary .dtitle input::placeholder{color:var(--mute);font-weight:400}
+#sDiary .dmeta{display:flex;gap:12px;margin-top:3px;font:10.5px/1.4 var(--mono);color:var(--mute)}
+#sDiary .dnav{display:flex;align-items:center;gap:7px;margin:16px 0 12px}
+#sDiary .dnav button{height:30px;min-width:32px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink2);font:12px var(--sans);cursor:pointer}
+#sDiary .dnav input{flex:1;min-width:0;height:30px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:12px var(--mono)}
+#sDiary .dtools{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:20px}
+#sDiary .dtools button{height:28px;padding:0 11px;border:1px solid var(--line);border-radius:14px;background:transparent;color:var(--ink2);font:11.5px var(--sans);cursor:pointer}
+#sDiary .dtools button[aria-pressed="true"]{background:var(--pen);border-color:var(--pen);color:#fff}
+#sDiary .dblocks{display:flex;flex-direction:column;gap:12px}
+#sDiary .dblk.user{position:relative}
+#sDiary .utext{outline:0;min-height:1.7em;white-space:pre-wrap;overflow-wrap:anywhere;font:16.5px/1.85 var(--serif);color:var(--ink);caret-color:var(--pen)}
+#sDiary .utext:empty:before{content:"";color:var(--mute)}
+#sDiary .utext.ph:empty:before{content:"写点什么…";color:var(--mute)}
+#sDiary .invite{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+#sDiary .invite:empty{display:none}
+#sDiary .invite span{font:11px var(--sans);color:var(--mute)}
+#sDiary .invite button{height:26px;padding:0 10px;border-radius:13px;border:1px solid var(--line);background:var(--paper);color:var(--ink2);font:11px var(--sans);cursor:pointer}
+#sDiary .invite button.go{background:var(--pen);border-color:var(--pen);color:#fff}
+#sDiary .dblk.agent{position:relative;margin-left:14px;padding:0;border:1px solid color-mix(in srgb,var(--agentc,var(--pen)) 28%,var(--line));border-left:3px solid var(--agentc,var(--pen));border-radius:10px;background:color-mix(in srgb,var(--paper) 90%,var(--agentc,var(--pen)) 10%);box-shadow:0 2px 10px -7px rgba(0,0,0,.28)}
+#sDiary .dblk.agent:before{content:"";position:absolute;left:-14px;top:-7px;width:12px;height:15px;border-left:1px solid var(--agentc,var(--pen));border-bottom:1px solid var(--agentc,var(--pen));border-radius:0 0 0 7px;opacity:.6}
+#sDiary .agent-h{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px 12px 0}
+#sDiary .agent-h .kind{font:9px var(--mono);letter-spacing:.08em;color:var(--agentc,var(--pen));background:color-mix(in srgb,var(--paper) 78%,var(--agentc,var(--pen)) 22%);border-radius:6px;padding:2px 6px}
+#sDiary .agent-h .av{width:22px;height:22px;border-radius:50%;background:var(--agentc,var(--pen));color:#fff;display:grid;place-items:center;font:600 12px var(--serif)}
+#sDiary .agent-h b{font:600 12.5px var(--sans);color:var(--ink)}
+#sDiary .agent-h small{font:10.5px var(--sans);color:var(--mute)}
+#sDiary .agent-h small.ref{max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mute);opacity:.85}
+#sDiary .agent-h .demo{font:9.5px var(--mono);color:var(--mute);border:1px solid var(--line);border-radius:8px;padding:1px 5px}
+#sDiary .agent-h .acts{margin-left:auto;display:flex;gap:8px}
+#sDiary .agent-h .acts button{border:0;background:none;color:var(--mute);font:10.5px var(--sans);cursor:pointer;padding:2px}
+#sDiary .agent-h .acts button:hover{color:var(--ink)}
+#sDiary .agent-b{margin:0;padding:7px 12px 11px;font:13px/1.75 var(--serif);color:var(--ink2);white-space:pre-wrap;overflow-wrap:anywhere}
+#sDiary .dblk.agent.folded .agent-b{display:none}
+#sDiary .dblk.agent.err .agent-b,#sDiary .agent-b .safe{color:#B4554D}
+#sDiary .typing{color:var(--mute);font-style:italic}
+#sDiary .typing i{display:inline-block;width:3px;height:3px;margin-left:3px;border-radius:50%;background:var(--mute);animation:dbounce 1s infinite}
+#sDiary .typing i:nth-child(2){animation-delay:.15s}#sDiary .typing i:nth-child(3){animation-delay:.3s}
+@keyframes dbounce{0%,60%,100%{opacity:.25;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+#sDiary .dblocks.hide-ai .dblk.agent{display:none}
+#sDiary .dadd{width:100%;margin-top:6px;height:38px;border:1px dashed var(--line);border-radius:10px;background:transparent;color:var(--mute);font:12px var(--sans);cursor:pointer}
+#sDiary .dadd:hover{border-color:var(--pen);color:var(--pen)}
+#sDiary .dtools button#dToBook{border-color:var(--pen);color:var(--pen)}
+#sDiary .dhint{margin:14px 2px 0;font:10.5px/1.6 var(--sans);color:var(--mute)}
+#sDiary .dpick{position:absolute;z-index:95;display:none;width:246px;max-width:calc(100vw - 32px);padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--paper);box-shadow:0 18px 40px -14px rgba(0,0,0,.35)}
+#sDiary .dpick.on{display:block}
+#sDiary .dpick-h{padding:3px 6px 7px;font:10.5px var(--mono);letter-spacing:.08em;color:var(--mute)}
+#sDiary .dpick .dp{display:flex;align-items:center;gap:9px;width:100%;padding:7px 6px;border:0;border-radius:8px;background:transparent;color:var(--ink);text-align:left;cursor:pointer}
+#sDiary .dpick .dp.on,#sDiary .dpick .dp:hover{background:var(--chip)}
+#sDiary .dpick .dp .av{width:26px;height:26px;flex:0 0 26px;border-radius:50%;color:#fff;display:grid;place-items:center;font:600 13px var(--serif)}
+#sDiary .dpick .dp b{display:block;font:600 12.5px var(--sans)}
+#sDiary .dpick .dp small{display:block;margin-top:2px;font:10.5px var(--sans);color:var(--mute)}
+#sDiary .dpick-f{padding:6px 6px 2px;font:9.5px var(--mono);color:var(--mute)}
+#sDiary .dpick .dpnone{padding:10px 6px;font:11px var(--sans);color:var(--mute)}
+#sDiary .dhistory{display:none;margin-top:24px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+#sDiary .dhistory.on{display:block}
+#sDiary .dh-h{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+#sDiary .dh-h b{font:600 13px var(--sans)}#sDiary .dh-h button{border:0;background:none;color:var(--mute);font:11px var(--sans);cursor:pointer}
+#sDiary .dh-list{display:flex;flex-direction:column;gap:4px;max-height:260px;overflow:auto}
+#sDiary .dh-list button{display:flex;align-items:center;gap:12px;padding:8px;border:0;border-radius:8px;background:transparent;text-align:left;cursor:pointer;color:var(--ink)}
+#sDiary .dh-list button:hover{background:var(--chip)}
+#sDiary .dh-list span{font:11.5px var(--mono);color:var(--pen)}
+#sDiary .dh-list small{font:11px var(--sans);color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (prefers-color-scheme:dark){#sDiary .invite button.go,#sDiary .dtools button[aria-pressed="true"]{color:#121315}}
+</style>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const buzz=(n=6)=>{try{navigator.vibrate&&navigator.vibrate(n)}catch(e){}};
@@ -2454,7 +2535,7 @@ function renderDay(){const strip=days.slice(-40);$("#dayStrip").innerHTML=strip.
  $("#dayFound").innerHTML=`<span><b>${ph.length}</b>张照片</span><span><b>${chat}</b>句聊天</span><span><b>${food}</b>样吃的</span>`;
  const th=$("#dayThumbs");if(ph.length){th.className="thumbs";th.innerHTML=ph.map(k=>`<img alt="" src="${PH[k]}">`).join("")}else{th.className="thumbs none";th.textContent="这天还没传照片 · 在聊天里发给"+nmMe()+"就行"}
  $("#toChatB").textContent="交给"+nmMe();$("#toSelf").querySelector("b").textContent=DONE[day]?"打开这一页":"自己拼";window.__bzDay&&window.__bzDay(day)}
-$("#writeToday").onclick=()=>openDay(TODAY);$("#pickDay").onclick=()=>openDay(TODAY);$("#shToday").onclick=()=>openDay(TODAY);
+$("#writeToday").onclick=()=>{if(typeof window.__openDiary==="function")window.__openDiary();else openDay(TODAY)};$("#pickDay").onclick=()=>openDay(TODAY);$("#shToday").onclick=()=>openDay(TODAY);
 /* 聊天：发照片和一句话 → 他看图、查天气、挑原话、选版式 → 出一页 */
 let sel=new Set(),sent=false;
 function renderChat(){sent=false;sel=new Set((PHOTOS[day]||[]).slice(0,4));$("#chAv").textContent=[...nmMe()].pop();$("#chNm").textContent=nmMe();$("#chSt").textContent=`在 · 帮你排 ${day}`;
@@ -2669,10 +2750,18 @@ let SEEN=new Set();try{SEEN=new Set(JSON.parse(localStorage.getItem("journalSeen
 (()=>{let n=0;const t=setInterval(()=>{const db=window.__jdb;if(!db&&++n<40)return;clearInterval(t);if(!db)return;
  try{db.collection("day").onSnapshot(q=>{q.docs.forEach(d=>ingestDay(d.data()));home();making();if(typeof onLiveDay==="function")onLiveDay()},()=>{})}catch(e){}},500)})();
 try{const L=JSON.parse(localStorage.getItem("journalDays")||"{}"),ks=Object.keys(L);if(ks.length){ks.forEach(k=>{try{ingestDay(L[k])}catch(e){}});setTimeout(()=>{try{home();making()}catch(e){}},0)}}catch(e){}(()=>{let n=0;const t=setInterval(()=>{const db=window.__jdb;if(!db&&++n<40)return;clearInterval(t);if(!db)return;try{db.collection("notes").onSnapshot(q=>{window.__allNotes=q.docs.map(d=>d.data()).filter(x=>x&&x.text);try{nbox();home()}catch(e){}},()=>{})}catch(e){}},500)})();window.journalBuildDay=buildDay;
+/* 日记脚本（另一个 IIFE）够不到本 IIFE 里的局部变量，显式给它一座桥：
+   切到聊天页、渲染气泡/进度、把生成的 day 收进本子、打开编辑器。 */
+window.__diaryBridge={
+  goChat(k){ day=k; renderDay(); renderChat(); const cur=$("#shell .scr.on");if(cur)cur.classList.remove("on");const c=$("#sChat");if(c){c.classList.remove("back");c.classList.add("on")} },
+  addMe, ingestDay, openEditor, E2, scrollEnd,
+  getLive(k){ return LIVE[k]||null },
+  openDone(k){ day=k; openEditor($("#msgs .done")||$("#mkb")||document.body,"view") }
+};
 
 /* 真的交给枫：写一张 ask/<id>，再往家里说一声；那边的 agent 做的时候往 day/<日期>.steps 写进度，这里跟着亮 */
 async function liveAsk(txt,ph){try{await Promise.all(ph.map(x=>window.__askUp&&window.__askUp.get(x)).filter(Boolean))}catch(e){}const db=window.__jdb;const id="a"+Date.now().toString(36);const k=day;
- const req={id,day:k,text:txt,photos:ph.map(x=>PH[x]||x).filter(x=>!/^(data|blob):/.test(String(x))),at:Date.now(),who:"her",status:"new"};{const M={};ph.forEach(x=>{const u=PH[x]||x,m=window.__askMeta&&window.__askMeta[x];if(m&&req.photos.includes(u))M[u]=m});if(Object.keys(M).length)req.photo_meta=M}
+ const req={id,day:k,text:txt,photos:ph.map(x=>PH[x]||x).filter(x=>!/^(data|blob):/.test(String(x))),at:Date.now(),who:"her",status:"new"};if(window.__diaryHandoff&&window.__diaryHandoff.day===k)req.from="diary";{const M={};ph.forEach(x=>{const u=PH[x]||x,m=window.__askMeta&&window.__askMeta[x];if(m&&req.photos.includes(u))M[u]=m});if(Object.keys(M).length)req.photo_meta=M}
  if(req.photos.length<ph.length)try{toast(`有 ${ph.length-req.photos.length} 张没传上去，${nmMe()}这次看不到，换个网再发一次`)}catch(e){}try{db&&await db.collection("ask").doc(id).set(req)}catch(e){}
  try{const mcp=await claude.use("mcp");await mcp.callTool("连环","sync_talk",{turns:[{who:"她",text:`〔手帐〕帮我做 ${k} 的日记${txt?"："+txt:""}`}]},{cache:false})}catch(e){}
  await addMe(`收到，我去翻 ${k} 的相册和聊天，做好了这里会亮。`,500);
@@ -2681,7 +2770,32 @@ async function liveAsk(txt,ph){try{await Promise.all(ph.map(x=>window.__askUp&&w
   box.innerHTML=(r&&r.steps&&r.steps.length?r.steps:[{a:"在读这天的照片和聊天",ok:false}]).map(s2=>`<div class="r ${s2.ok===false?"run":"ok"}"><i></i><span><b>${E2(s2.a)}</b><small>${E2(s2.b||"")}</small></span></div>`).join("");scrollEnd();
   if(r&&r.status==="done"&&!log.dataset.done){log.dataset.done=1;const im=(r.photos||[])[0];
    addMe(`<button class="done tap"><div class="im" style="background-image:url('${im?im.src:""}')"></div><div class="tx"><b>${k} · ${E2(r.title||"")}</b><span>${E2(DONE[k]&&DONE[k].sub||"")}</span><span class="btn pri">打开这一页</span></div></button>`,300).then(c=>{c.querySelector(".done").onclick=e=>{day=k;openEditor(e.currentTarget,"view")}})}};
- onLiveDay()}
+ onLiveDay();
+ /* 一键排版：后端支持就直接生成，不再等外部 agent；进度走同一条 LIVE → onLiveDay 渲染 */
+ (async()=>{
+   const meta=n=>{const m=document.querySelector('meta[name="'+n+'"]');return m&&m.content||""};
+   const api=(window.JOURNAL_API||new URLSearchParams(location.search).get("api")||meta("journal-api")||"").replace(/\/$/,"");
+   if(!api)return;
+   const tk=window.JOURNAL_TOKEN||new URLSearchParams(location.search).get("token")||meta("journal-token")||"";
+   const H=tk?{Authorization:"Bearer "+tk}:{};
+   try{
+     const cap=await fetch(api+"/capabilities",{headers:H}).then(r=>r.ok?r.json():null).catch(()=>null);
+     if(!cap||!cap.build)return;                       // 老后端没这个接口：保持原来的等 agent 路径
+     const date=window.__diaryHandoff&&window.__diaryHandoff.date||null;
+     const body={date:date||k,askId:id,text:txt};
+     const r=await fetch(api+"/build",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},H),body:JSON.stringify(body)});
+     const j=await r.json().catch(()=>({}));
+     if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+     /* 生成完主动取一次 day（SSE 可能晚到），让「做好了」卡片立刻出现 */
+     for(let i=0;i<12;i++){
+       const d=await db.collection("day").doc(k).get().catch(()=>null);
+       if(d&&d.exists&&d.data()&&d.data().status==="done"){ingestDay(d.data());onLiveDay();break}
+       await new Promise(x=>setTimeout(x,300));
+     }
+     if(j.degraded)try{toast("排版降级成演示页："+String(j.degraded).slice(0,40))}catch(e){}
+   }catch(e){console.warn("一键排版没成，等外部 agent：",e.message)}
+ })();
+}
 
 /* 编辑器左上角：回本子 */
 const top=$(".top");if(top){const b=document.createElement("button");b.className="backhome tap";b.setAttribute("aria-label","回到本子");b.innerHTML="<svg viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12.5 4.5L7 10l5.5 5.5\"/></svg>";top.prepend(b);
@@ -3712,5 +3826,446 @@ window.__blkHint=function(){var n=0;try{n=+localStorage.getItem(K)||0}catch(e){}
  el.style.top=Math.round(top)+"px";document.body.appendChild(el);var me=el;
  requestAnimationFrame(function(){requestAnimationFrame(function(){me.classList.add("on")})});
  tm=setTimeout(function(){me.classList.remove("on");setTimeout(function(){me.remove();if(el===me)el=null},550)},4200)}})();</script>
+<script>/* 日记 mode · P0 */
+/* 日记 mode：写日记为主，AI 角色只在被邀请时留一条，内容存进同一天的日记 */
+(()=>{
+"use strict";
+const D=s=>document.querySelector(s),DD=s=>[...document.querySelectorAll(s)];
+const esc=t=>String(t==null?"":t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const pad=n=>String(n).padStart(2,"0");
+const iso=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const today=()=>iso(new Date());
+const shiftDate=(date,n)=>{const d=new Date(date+"T12:00:00");d.setDate(d.getDate()+n);return iso(d)};
+const WK="日一二三四五六";
+const dayText=date=>{const d=new Date(date+"T12:00:00");return date.replace(/-/g,".")+" · 周"+WK[d.getDay()]};
+const toastD=m=>{try{if(typeof toast==="function"){toast(m);return}}catch(e){}console.log("[日记]",m)};
+
+/* 没接后端时也用同一套角色，整条流程可离线走通；正式人格提示词只在服务端 */
+const LOCAL_CHARS=[
+ {id:"xiaoman",name:"小满",avatar:"满",color:"#B07C88",intro:"温柔倾听型角色",tag:"温柔陪伴",memory:true,fallbacks:{
+  default:["今天写了这些，辛苦你了。不用急着把所有事都想明白，先歇一会儿也好。","能被你写下来，说明你还是在认真看着自己的日子。我在这儿陪你待一会儿。"],
+  negative:["今天似乎有很多事情让你觉得不顺利。即使今天没有达到预期，也不代表你一直以来的努力没有意义。","忙了这么久，感觉疲惫和烦躁都是可以理解的。先让自己喘口气吧。"],
+  bug:["今天又被代码折腾得不轻呢。忙了这么久，感觉疲惫和烦躁也是可以理解的。"],
+  progress:["读到后面那句，像看见你慢慢把气喘匀了。这样的小进展，值得被记下来。"],
+  question:["先别急着找答案。就你写下的这些看，最让你卡住的是哪一小步？我们可以从那里开始。"]}},
+ {id:"axu",name:"阿序",avatar:"序",color:"#5A7391",intro:"理性梳理型角色",tag:"理性梳理",memory:true,fallbacks:{
+  default:["这条记录里事实很清楚。下一步可以只确认一件事：现在最需要先处理的，是哪一个？","先把已经确定的部分写下来，剩下不确定的就会少一些。"],
+  negative:["进度低于预期时，先把「事实」和「感受」分开写。事实部分通常比感受里呈现的更可控。","今天的状态不等于长期的结论。先保留记录，明天从一个具体动作重新开始。"],
+  bug:["开发中遇到持续报错确实会影响效率。先保留当前的错误日志，等状态调整好，再从最近一次改动开始排查。"],
+  progress:["从卡住到定位原因，中间其实完成了一次完整的排查。把这个路径记下来，下次会更快。"],
+  question:["按你写的，先确认三个点：现象、最近一次改动、是否已复现。明确了这三点，再决定下一步。"]}},
+ {id:"xiaoyou",name:"小柚",avatar:"柚",color:"#C8914B",intro:"轻松活泼型角色",tag:"轻松活泼",memory:true,fallbacks:{
+  default:["今天这一页被你写下来了，像给日子别了枚小书签。先合上本子伸个懒腰吧。","看到你把这件事记下来，我悄悄松了口气——它总算不用一个人在脑子里转圈了。"],
+  negative:["今天有点乌云压顶的味道呢。先别急着赶路，坐下来喝口水，云会自己散一点的。"],
+  bug:["今天的 Bug 看起来又在认真刷存在感了。不过它再能躲，也总有被你发现的时候。"],
+  progress:["从打转到这里，像小路突然拐出了树影。这一段值得给自己记一颗小星星。"],
+  question:["我投一票：先从最小、最不吓人的那一步开始。它通常没你想的那么凶。"]}}
+];
+const SAFE_WORDS=["自杀","自残","自伤","轻生","不想活","活不下去","结束生命","伤害自己","跳楼","割腕","吃安眠药","消失算了"];
+const SAFE_REPLY="我听见你现在真的很不好受，这不是小事。如果你已经想到伤害自己，请现在就联系身边信任的人，或拨打 24 小时心理援助热线 400-161-9995 / 010-82951332。我会安静地陪着你，不用急着把今天写完。";
+
+const S={date:today(),doc:null,chars:[],pickList:[],menu:null,lastUser:null,hideAI:false,memory:false,saveT:null,dirty:false,prev:"sHome"};
+
+/* ---- 后端 / 本机 ---- */
+function apiBase(){
+  const qs=new URLSearchParams(location.search),m=D('meta[name="journal-api"]');
+  return (window.JOURNAL_API||qs.get("api")||(m&&m.content)||"").replace(/\/$/,"");
+}
+function authHeader(){
+  const qs=new URLSearchParams(location.search),m=D('meta[name="journal-token"]');
+  const t=window.JOURNAL_TOKEN||qs.get("token")||(m&&m.content)||"";
+  return t?{Authorization:"Bearer "+t}:{};
+}
+function getDB(){try{return window.__jdb||null}catch(e){return null}}
+function localKey(date){return "journalDiary:"+date}
+function readLocal(date){try{const s=localStorage.getItem(localKey(date));return s?JSON.parse(s):null}catch(e){return null}}
+function writeLocal(date,doc){try{localStorage.setItem(localKey(date),JSON.stringify(doc))}catch(e){}}
+
+/* ---- 文档 ---- */
+function blankUser(text){return {id:uid("b"),type:"user",text:text||"",at:Date.now()}}
+function blankDoc(date){return {id:date,date,title:"",blocks:[blankUser()],createdAt:Date.now(),updatedAt:0}}
+function normalize(doc,date){
+  const d=doc&&typeof doc==="object"?doc:{};
+  const blocks=Array.isArray(d.blocks)?d.blocks.filter(b=>b&&(b.type==="user"||b.type==="agent")).map(b=>Object.assign({},b)):[];
+  if(!blocks.length)blocks.push(blankUser());
+  blocks.forEach(b=>{if(!b.id)b.id=uid(b.type==="user"?"b":"a");if(b.type==="agent"&&!b.characterId)b.characterId="xiaoman"});
+  return {id:date,date,title:String(d.title||""),blocks,createdAt:d.createdAt||Date.now(),updatedAt:d.updatedAt||0};
+}
+async function readDoc(date){
+  const local=readLocal(date);const db=getDB();
+  if(db)try{const sn=await db.doc("diary/"+date).get();if(sn.exists){const r=sn.data();if(!local||(r.updatedAt||0)>=(local.updatedAt||0))return normalize(r,date)}}catch(e){}
+  return local?normalize(local,date):null;
+}
+function findBlock(id){return (S.doc.blocks||[]).find(b=>b.id===id)}
+function elementFor(b){return D('#dBlocks .dblk[data-id="'+b.id+'"]')}
+function insertAfter(ref,b){
+  let i=S.doc.blocks.indexOf(ref);
+  while(i+1<S.doc.blocks.length&&S.doc.blocks[i+1].type==="agent"&&S.doc.blocks[i+1].refId===ref.id)i++;
+  S.doc.blocks.splice(i+1,0,b);return b;
+}
+function setSave(t){const e=D("#dSave");if(!e)return;e.textContent=t;e.classList.toggle("on",t==="已保存")}
+function scheduleSave(){S.dirty=true;setSave("未保存…");clearTimeout(S.saveT);S.saveT=setTimeout(()=>saveNow(false),900)}
+async function saveNow(force){
+  if(!S.dirty&&!force)return;
+  clearTimeout(S.saveT);S.dirty=false;
+  const doc=JSON.parse(JSON.stringify(S.doc));doc.updatedAt=Date.now();S.doc.updatedAt=doc.updatedAt;
+  writeLocal(S.date,doc);
+  const db=getDB();
+  if(db){setSave("保存中…");try{await db.doc("diary/"+S.date).set(doc);setSave("已保存")}catch(e){setSave("本机已存");toastD("后端没存上，文字还在本机")}}
+  else setSave("已存本机");
+}
+function flush(){clearTimeout(S.saveT);return S.dirty?saveNow(true):Promise.resolve()}
+
+/* ---- 渲染 ---- */
+function renderUser(b){
+  const wrap=document.createElement("div");wrap.className="dblk user";wrap.dataset.id=b.id;
+  const txt=document.createElement("div");txt.className="utext";txt.setAttribute("contenteditable","true");txt.setAttribute("spellcheck","false");txt.textContent=b.text||"";
+  txt.addEventListener("paste",e=>{e.preventDefault();const t=(e.clipboardData||window.clipboardData).getData("text");document.execCommand("insertText",false,t)});
+  txt.addEventListener("input",()=>{b.text=txt.innerText.replace(/\u00a0/g," ");txt.classList.toggle("ph",!b.text);S.lastUser=b.id;scheduleSave();handleAt(txt)});
+  txt.addEventListener("focus",()=>txt.classList.add("ph"));
+  txt.addEventListener("blur",()=>updatePlaceholders());
+  txt.addEventListener("click",()=>{S.lastUser=b.id;if(S.menu)closePick()});
+  txt.addEventListener("keydown",e=>onUserKey(e,txt,b));
+  wrap.appendChild(txt);
+  const inv=document.createElement("div");inv.className="invite";wrap.appendChild(inv);
+  return wrap;
+}
+function renderAgent(a){
+  const c=S.chars.find(x=>x.id===a.characterId)||LOCAL_CHARS.find(x=>x.id===a.characterId)||{name:"伙伴",avatar:"?",color:"#999"};
+  const el=document.createElement("div");
+  el.className="dblk agent"+(a.collapsed?" folded":"")+(a.error?" err":"");el.dataset.id=a.id;
+  el.style.setProperty("--agentc",c.color||"#999");
+  const tag=a.mode==="demo"?'<span class="demo">演示回应</span>':a.mode==="safety"?'<span class="demo">安全提示</span>':"";
+  const acts=a.pending?"":'<button data-act="fold">'+(a.collapsed?"展开":"收起")+'</button>'+(a.error?'<button data-act="retry">重试</button>':'<button data-act="regen">重来</button>')+'<button data-act="del">删除</button>';
+  const body=a.pending?'<span class="typing">'+esc(c.name)+'正在写下回应<i></i><i></i><i></i></span>':esc(a.text||"");
+  const ref0=findBlock(a.refId),rt=ref0&&ref0.type==="user"?String(ref0.text||"").replace(/@[^\s@]+/g,"").replace(/\s+/g," ").trim():"";
+  const rhint=rt?'<small class="ref" title="回应这一段：'+esc(rt)+'">↳ 回应「'+esc(rt.slice(0,12))+(rt.length>12?"…":"")+'」</small>':"";
+  el.innerHTML='<div class="agent-h"><span class="kind">AI 留言</span><span class="av">'+esc(c.avatar||c.name.slice(0,1))+'</span><b>'+esc(c.name)+'</b><small>'+esc(c.tag||c.intro||"")+'</small>'+rhint+tag+'<span class="acts">'+acts+'</span></div><div class="agent-b">'+body+'</div>';
+  const fold=el.querySelector('[data-act="fold"]');if(fold)fold.onclick=()=>{a.collapsed=!a.collapsed;el.classList.toggle("folded",a.collapsed);fold.textContent=a.collapsed?"展开":"收起";scheduleSave()};
+  const del=el.querySelector('[data-act="del"]');if(del)del.onclick=()=>{S.doc.blocks=S.doc.blocks.filter(x=>x.id!==a.id);el.remove();scheduleSave();toastD("只删了留言，正文还在")};
+  const regen=el.querySelector('[data-act="regen"]');if(regen)regen.onclick=()=>{if(!confirm("重新生成会替换这条留言，确定吗？"))return;regenerate(a)};
+  const retry=el.querySelector('[data-act="retry"]');if(retry)retry.onclick=()=>regenerate(a,true);
+  return el;
+}
+function render(){
+  const box=D("#dBlocks");if(!box)return;
+  closePick();box.innerHTML="";
+  S.doc.blocks.forEach(b=>box.appendChild(b.type==="user"?renderUser(b):renderAgent(b)));
+  D("#dTitle").value=S.doc.title||"";
+  D("#dDate").value=S.date;
+  D("#dDateTxt").textContent=dayText(S.date)+(S.doc.blocks.filter(b=>b.type==="agent").length?" · "+S.doc.blocks.filter(b=>b.type==="agent").length+" 条回应":"");
+  box.classList.toggle("hide-ai",S.hideAI);
+  if(S.pending&&S.pending.forEach)S.pending.forEach((p,id)=>{const blk=findBlock(id);if(blk)renderInviteBar(blk,p.characterId)});
+  updatePlaceholders();
+}
+function updatePlaceholders(){
+  const last=S.doc.blocks[S.doc.blocks.length-1];
+  DD("#dBlocks .utext").forEach(el=>{
+    const wrap=el.closest(".dblk"),b=wrap&&findBlock(wrap.dataset.id);
+    el.classList.toggle("ph",!!b&&b===last&&!String(b.text||"").length);
+  });
+}
+
+/* ---- 光标与 @ 菜单 ---- */
+function caretOffset(el){
+  const sel=window.getSelection();if(!sel||!sel.rangeCount)return (el.innerText||"").length;
+  const r=sel.getRangeAt(0);if(!el.contains(r.endContainer))return (el.innerText||"").length;
+  const pre=document.createRange();pre.selectNodeContents(el);pre.setEnd(r.endContainer,r.endOffset);
+  return pre.toString().length;
+}
+function setCaret(el,pos){
+  el.focus();const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n,rem=pos;
+  while(n=w.nextNode()){if(rem<=n.length){const r=document.createRange();r.setStart(n,rem);r.collapse(true);const s=window.getSelection();s.removeAllRanges();s.addRange(r);return}rem-=n.length}
+  const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const s=window.getSelection();s.removeAllRanges();s.addRange(r);
+}
+function focusBlock(id,pos){const el=elementFor(findBlock(id));if(el)setCaret(el.querySelector(".utext"),pos||0)}
+function openPick(el,q,off){
+  S.menu={el,off};S.pickList=S.chars.filter(c=>!q||c.name.includes(q)||c.id.includes(q)||(c.intro||"").includes(q)||(c.tag||"").includes(q));
+  S.menuIdx=0;renderPick();positionPick();D("#dPick").classList.add("on");
+}
+function closePick(){S.menu=null;D("#dPick").classList.remove("on")}
+function renderPick(){
+  const L=D("#dPickList");if(!L)return;
+  L.innerHTML=S.pickList.length?S.pickList.map((c,i)=>'<button class="dp '+(i===(S.menuIdx||0)?"on":"")+'" data-i="'+i+'" role="option"><span class="av" style="background:'+esc(c.color||"#888")+'">'+esc(c.avatar||c.name.slice(0,1))+'</span><span><b>'+esc(c.name)+'</b><small>'+esc(c.intro||"")+'</small></span></button>').join(""):'<div class="dpnone">没有这个角色</div>';
+  DD("#dPickList .dp").forEach(b=>b.onclick=e=>{e.stopPropagation();choose(+b.dataset.i)});
+}
+function positionPick(){
+  if(!S.menu)return;const p=D("#dPick"),sec=D("#sDiary").getBoundingClientRect();let r;
+  try{const s=window.getSelection(),x=s.getRangeAt(0).cloneRange();x.collapse(true);r=x.getBoundingClientRect()}catch(e){}
+  if(!r||(!r.width&&!r.top))r=S.menu.el.getBoundingClientRect();
+  p.style.left=Math.max(12,Math.min(r.left-sec.left,sec.width-258))+"px";
+  p.style.top=(r.bottom-sec.top+8+250>sec.height?Math.max(12,r.top-sec.top-246):r.bottom-sec.top+8)+"px";
+}
+function handleAt(el){
+  const off=caretOffset(el),m=(el.innerText||"").slice(0,off).match(/@([^\s@]{0,12})$/);
+  if(!m){if(S.menu)closePick();return}
+  if(!S.menu)openPick(el,m[1],off);else positionPick();
+}
+function onUserKey(e,el,b){
+  if(S.menu){
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();S.menuIdx=((S.menuIdx||0)+(e.key==="ArrowDown"?1:-1)+S.pickList.length)%Math.max(1,S.pickList.length);renderPick();return}
+    if(e.key==="Enter"||e.key==="Tab"){e.preventDefault();choose(S.menuIdx||0);return}
+    if(e.key==="Escape"){e.preventDefault();closePick();return}
+  }
+  if(e.key==="Enter"&&!e.shiftKey){
+    e.preventDefault();const off=caretOffset(el),full=el.innerText||"";
+    b.text=full.slice(0,off);
+    const nb=blankUser(full.slice(off));insertAfter(b,nb);scheduleSave();render();focusBlock(nb.id,0);return;
+  }
+  if(e.key==="Backspace"&&!(el.innerText||"").length&&S.doc.blocks.length>1){
+    e.preventDefault();const i=S.doc.blocks.indexOf(b),prev=S.doc.blocks.slice(0,i).reverse().find(x=>x.type==="user");
+    S.pending.delete(b.id);
+    S.doc.blocks=S.doc.blocks.filter(x=>x.id!==b.id&&!(x.type==="agent"&&x.refId===b.id));scheduleSave();render();
+    if(prev){const pe=elementFor(prev);focusBlock(prev.id,(pe&&pe.innerText||"").length)}else focusBlock(S.doc.blocks[0].id,0);
+  }
+}
+function choose(i){
+  const c=S.pickList&&S.pickList[i];if(!c){closePick();return}
+  const m0=S.menu;if(!m0)return;const el=m0.el,off=m0.off,full=el.innerText||"";
+  const before=full.slice(0,off),m=before.match(/@([^\s@]{0,12})$/);
+  const start=m?off-m[0].length:off;
+  const next=full.slice(0,start)+"@"+c.name+" "+full.slice(off);
+  const wrap=el.closest(".dblk"),blk=findBlock(wrap&&wrap.dataset.id);
+  if(blk)blk.text=next;
+  closePick();render();
+  focusBlock(blk&&blk.id,start+c.name.length+2);
+  if(blk){renderInviteBar(blk,c.id);S.pending.set(blk.id,{characterId:c.id})}
+  scheduleSave();
+}
+
+/* ---- 邀请 / 回应 ---- */
+function renderInviteBar(b,charId){
+  const el=elementFor(b),bar=el&&el.querySelector(".invite");if(!bar)return;
+  const c=S.chars.find(x=>x.id===charId)||LOCAL_CHARS.find(x=>x.id===charId)||{name:charId};
+  bar.innerHTML='<span>@'+esc(c.name)+' · '+esc(c.intro||"")+'</span><button class="tap go" data-a="send">邀请回应</button><button class="tap" data-a="cancel">取消</button>';
+  bar.querySelector('[data-a="send"]').onclick=()=>sendInvite(b,charId);
+  bar.querySelector('[data-a="cancel"]').onclick=()=>{S.pending.delete(b.id);bar.innerHTML=""};
+}
+function makePayload(b,charId){
+  const i=S.doc.blocks.indexOf(b);
+  const context=S.doc.blocks.slice(0,i).filter(x=>x.type==="user").slice(-8).map(x=>String(x.text||"").replace(/@[^\s@]+/g,"").trim()).filter(Boolean).map(x=>x.slice(0,300));
+  return {characterId:charId,date:S.date,text:String(b.text||"").replace(/@[^\s@]+/g,"").replace(/\s+/g," ").trim().slice(0,2000),context,memory:S.memory?[]:[]};
+}
+async function attachMemory(payload){
+  if(!S.memory)return payload;
+  try{
+    const rows=await listDiaryDates(),picked=rows.filter(x=>x.date<S.date).slice(0,7),out=[];
+    for(const r of picked){const d=await readDoc(r.date);if(!d)continue;
+      const texts=d.blocks.filter(x=>x.type==="user").map(x=>String(x.text||"").replace(/@[^\s@]+/g,"").trim()).filter(Boolean);
+      if(texts.length)out.push(r.date+"："+texts.slice(-4).join(" ").slice(0,300))}
+    payload.memory=out.slice(0,10);
+  }catch(e){}
+  return payload;
+}
+function localFallback(c,text){
+  if(SAFE_WORDS.some(k=>text.includes(k)))return SAFE_REPLY;
+  const f=c.fallbacks||{};const hit=(...ks)=>ks.some(k=>text.includes(k));let key="default";
+  if(hit("?","？","怎么办","为什么","建议","帮我","该怎么"))key="question";
+  else if(hit("跑通","解决","找到","好了","通过","成功","搞定","平静","头绪"))key="progress";
+  else if(hit("报错","bug","Bug","BUG","代码","异常","编译","debug"))key="bug";
+  else if(hit("烦","累","难过","沮丧","焦虑","压力","不顺利","糟糕","崩溃"))key="negative";
+  const pool=(f[key]&&f[key].length?f[key]:f.default)||["我在这儿，先陪你把这一句放一放。"];
+  return pool[Math.floor(Math.random()*pool.length)];
+}
+async function requestReply(payload){
+  const api=apiBase();
+  if(api){
+    const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),20000);
+    try{
+      const r=await fetch(api+"/reply",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},authHeader()),body:JSON.stringify(payload),signal:ctrl.signal});
+      let j;try{j=await r.json()}catch(e){throw new Error("HTTP "+r.status)}
+      if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+      return j;
+    }finally{clearTimeout(timer)}
+  }
+  await new Promise(r=>setTimeout(r,650+Math.random()*500));
+  const c=S.chars.find(x=>x.id===payload.characterId)||LOCAL_CHARS.find(x=>x.id===payload.characterId)||{};
+  return {text:localFallback(c,payload.text),mode:"demo",character:{id:c.id,name:c.name,avatar:c.avatar,color:c.color}};
+}
+async function sendInvite(b,charId){
+  const c=S.chars.find(x=>x.id===charId)||LOCAL_CHARS.find(x=>x.id===charId);if(!c)return;
+  const mention="@"+c.name,clean=String(b.text||"").split(mention).join("").replace(/[ \t]{2,}/g," ").replace(/\s+$/,"").trim();
+  if(clean!==String(b.text||"")){b.text=clean;const ue=elementFor(b),t=ue&&ue.querySelector(".utext");if(t)t.textContent=clean}
+  const dup=S.doc.blocks.some(x=>x.type==="agent"&&x.refId===b.id&&x.characterId===charId&&!x.error);
+  S.pending.delete(b.id);
+  if(dup){const el=elementFor(b),bar=el&&el.querySelector(".invite");if(bar)bar.innerHTML="";toastD("这一段已经邀请过 "+c.name+" 了");return}
+  const a={id:uid("a"),type:"agent",characterId:charId,refId:b.id,text:"",at:Date.now(),pending:true,collapsed:false};
+  insertAfter(b,a);
+  const ue=elementFor(b);
+  if(ue){let at=ue;while(at.nextElementSibling&&at.nextElementSibling.classList.contains("agent"))at=at.nextElementSibling;at.insertAdjacentElement("afterend",renderAgent(a))}
+  const bar=ue&&ue.querySelector(".invite");if(bar)bar.innerHTML="";
+  scheduleSave();
+  await runReply(a,b,charId);
+}
+async function regenerate(a,silent){
+  if(a.mode==="safety"){toastD("这条是安全提示，不重新生成");return}
+  if(!silent&&!confirm("重新生成会替换这条留言，确定吗？"))return;
+  const ref=findBlock(a.refId);if(!ref){toastD("原来的段落已经删了，没法重来");return}
+  a.pending=true;a.error=false;a.text="";a.at=Date.now();
+  const old=elementFor(a);if(old)old.replaceWith(renderAgent(a));
+  scheduleSave();await runReply(a,ref,a.characterId);
+}
+async function runReply(a,b,charId){
+  try{
+    const payload=await attachMemory(makePayload(b,charId));
+    const r=await requestReply(payload);
+    if(!findBlock(a.id))return;
+    a.text=r.text;a.mode=r.mode;a.pending=false;a.error=false;a.at=Date.now();
+    const old=elementFor(a);if(old)old.replaceWith(renderAgent(a));
+    scheduleSave();
+  }catch(e){
+    if(!findBlock(a.id))return;
+    a.pending=false;a.error=true;a.text="没连上，点「重试」就好。你写的内容都在。";
+    const old=elementFor(a);if(old)old.replaceWith(renderAgent(a));
+    scheduleSave();toastD("回应失败，正文没有丢");
+  }
+}
+
+/* ---- 日期 / 历史 / 入口 ---- */
+async function listDiaryDates(){
+  const out=new Map(),db=getDB();
+  if(db)try{const q=await db.collection("diary").get();q.docs.forEach(d=>{const x=d.data();if(x&&x.date)out.set(x.date,x)})}catch(e){}
+  try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf("journalDiary:")===0){const date=k.slice(13);try{out.set(date,JSON.parse(localStorage.getItem(k)))}catch(e){}}}}catch(e){}
+  return [...out.values()].sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(x=>({date:x.date,preview:(x.blocks||[]).filter(b=>b.type==="user").map(b=>String(b.text||"")).join(" ").replace(/@[^\s@]+/g,"").replace(/\s+/g," ").trim().slice(0,24)}));
+}
+async function openHistory(){
+  const p=D("#dHistoryPanel"),rows=await listDiaryDates();
+  p.innerHTML='<div class="dh-h"><b>日记</b><button class="tap" id="dhClose">关</button></div><div class="dh-list">'+(rows.length?rows.map(x=>'<button class="tap" data-d="'+x.date+'"><span>'+x.date+'</span><small>'+esc(x.preview||"空的一页")+'</small></button>').join(""):'<p class="hint">还没有别的日记</p>')+'</div>';
+  p.classList.add("on");
+  D("#dhClose").onclick=()=>p.classList.remove("on");
+  DD("#dHistoryPanel [data-d]").forEach(b=>b.onclick=()=>{p.classList.remove("on");load(b.dataset.d)});
+}
+/* 日记 → 手帐：把当天正文带过去，直接调后端一键排版，出页后当场能打开。
+   不依赖 send.click()/go() 的隐式链路：那些依赖 rAF + 导航栈，日记页是直接切 class 进来的，
+   栈里没有 sDiary，导致切页竞争、页面停在 sHome，用户以为没反应。 */
+async function toScrapbook(){
+  await flush();
+  const lines=S.doc.blocks.filter(b=>b.type==="user")
+    .map(b=>String(b.text||"").replace(/@[^\s@]+/g,"").replace(/\s+/g," ").trim()).filter(Boolean);
+  if(!lines.length){toastD("还没写日记，先写一段再做成手帐");return}
+  const [,m,dd]=S.date.split("-"),dayKey=(+m)+"."+(+dd);
+  window.__diaryHandoff={date:S.date,day:dayKey,lines,at:Date.now()};
+  closeDiary();
+
+  /* 1) 设全局 day + 渲染聊天页 + 同步切页（通过主脚本的桥，不碰它 IIFE 里的私有变量） */
+  const B=window.__diaryBridge||{};
+  if(typeof B.goChat==="function")B.goChat(dayKey);
+  else { /* 老版本没有桥：退回直接操作 class，至少页面停在聊天页 */
+    const cur=D("#shell .scr.on");if(cur)cur.classList.remove("on");
+    const chat=D("#sChat");if(chat){chat.classList.remove("back");chat.classList.add("on")}
+  }
+  const ta=D("#chIn");
+  if(ta){ta.value="把这天的日记排成一页："+lines.join("\n");if(typeof fit==="function")fit()}
+
+  /* 2) 渲染对话气泡和进度槽（用桥接暴露的 addMe/E2/scrollEnd） */
+  const txt=ta?ta.value:"",db=getDB(),addMe=B.addMe,esc=B.E2||(x=>String(x||""));
+  if(typeof addMe==="function"){
+    addMe(txt,0);
+    await addMe("收到，我把这天的日记排成一页，做好了这里会亮。",350);
+  }
+  const log=typeof addMe==="function"?await addMe('<div class="log"></div><div class="tm">正在排…</div>',250):null;
+  const renderSteps=r=>{
+    const box=log&&log.querySelector(".log");if(!box)return;
+    box.innerHTML=(r&&r.steps&&r.steps.length?r.steps:[{a:"在读这天的日记",ok:false}]).map(s=>`<div class="r ${s.ok===false?"run":"ok"}"><i></i><span><b>${esc(s.a)}</b><small>${esc(s.b||"")}</small></span></div>`).join("");
+    if(typeof B.scrollEnd==="function")B.scrollEnd();
+  };
+  const renderDone=r=>{
+    if(!log||log.dataset.done)return;log.dataset.done=1;
+    const im=(r.photos||[])[0];
+    if(typeof addMe==="function")addMe(`<button class="done tap"><div class="im" style="background-image:url('${im?im.src:""}')"></div><div class="tx"><b>${dayKey} · ${esc(r.title||"")}</b><span>做好了 · 点开看看，不喜欢就骰一下</span><span class="btn pri">打开这一页</span></div></button>`,200).then(c=>{
+      const b=c.querySelector(".done");if(b)b.onclick=()=>{if(typeof B.openDone==="function")B.openDone(dayKey)};
+    });
+  };
+  window.onLiveDay=()=>{const r=(typeof B.getLive==="function"?B.getLive(dayKey):null);if(!r)return;renderSteps(r);if(r.status==="done")renderDone(r)};
+
+  /* 4) 写 ask（留痕 + 外部 agent 兜底） */
+  const id="a"+Date.now().toString(36);
+  const req={id,day:dayKey,text:txt,at:Date.now(),who:"her",status:"new",from:"diary"};
+  try{db&&await db.collection("ask").doc(id).set(req)}catch(e){}
+
+  /* 5) 直接调一键排版；成功就把页拉回来当场渲染，不再等 SSE / 隐式点击 */
+  const api=apiBase(),H=authHeader();
+  if(api){
+    try{
+      const cap=await fetch(api+"/capabilities",{headers:H}).then(r=>r.ok?r.json():null).catch(()=>null);
+      if(cap&&cap.build){
+        renderSteps({steps:[{a:"读这天的日记",b:lines.length+" 段",ok:true},{a:"挑照片、挑原话、排版式",ok:false}]});
+        const r=await fetch(api+"/build",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},H),body:JSON.stringify({date:S.date,askId:id,text:txt})});
+        const j=await r.json().catch(()=>({}));
+        if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
+        for(let i=0;i<20;i++){
+          const d=await fetch(api+"/kv/day/"+dayKey,{headers:H}).then(x=>x.ok?x.json():null).catch(()=>null);
+          if(d&&d.status==="done"){if(typeof B.ingestDay==="function")B.ingestDay(d);renderDone(d);break}
+          await new Promise(x=>setTimeout(x,250));
+        }
+        return;
+      }
+    }catch(e){console.warn("一键排版没成，留给外部 agent：",e.message)}
+  }
+  /* 老后端没 build：走原来的 sync_talk，让外部 agent 接手 */
+  try{const B=window.journalBackend;if(B&&B.callTool)await B.callTool("sync_talk",{turns:[{who:"她",text:"〔手帐〕帮我做 "+dayKey+" 的日记："+txt}]},"连环")}catch(e){}
+  toastD("已经交给伙伴排版，做好了这里会亮");
+}
+
+async function load(date){
+  await flush();S.date=date;
+  const d=await readDoc(date);
+  S.doc=d||blankDoc(date);
+  S.pending=new Map();S.lastUser=null;
+  render();setSave(d?"已保存":"新的一页");
+  const db=getDB();if(db&&!d)try{await db.doc("diary/"+date).set(JSON.parse(JSON.stringify(S.doc)))}catch(e){}
+}
+function openDiary(date){
+  S.prev="sHome";const cur=D("#shell .scr.on");if(cur)cur.classList.remove("on");D("#sDiary").classList.add("on");
+  const q=new URLSearchParams(location.search),v=date||q.get("date")||"";
+  load(/^\d{4}-\d{2}-\d{2}$/.test(v)?v:today());
+}
+function closeDiary(){
+  flush();closePick();D("#sDiary").classList.remove("on");
+  const back=D("#"+S.prev)||D("#sHome");if(back)back.classList.add("on");
+}
+async function loadChars(){
+  const api=apiBase();
+  if(api)try{const r=await fetch(api+"/characters",{headers:authHeader()}),j=await r.json();if(j.characters&&j.characters.length)S.chars=j.characters}catch(e){}
+  /* 后端只公开角色字段，不带模板；离线兜底与降级都要用同一套人格化短句 */
+  S.chars=S.chars.length?S.chars.map(c=>Object.assign({},LOCAL_CHARS.find(x=>x.id===c.id)||{},c)):LOCAL_CHARS.map(c=>Object.assign({},c));
+}
+
+function wire(){
+  window.__openDiary=openDiary;
+  D("#dBack").onclick=closeDiary;
+  D("#dToBook").onclick=toScrapbook;
+  D("#dTitle").addEventListener("input",e=>{S.doc.title=e.target.value;scheduleSave()});
+  D("#dDate").onchange=e=>{if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value))load(e.target.value)};
+  D("#dPrev").onclick=()=>load(shiftDate(S.date,-1));
+  D("#dNext").onclick=()=>load(shiftDate(S.date,1));
+  D("#dToday").onclick=()=>load(today());
+  D("#dAdd").onclick=()=>{const b=blankUser();S.doc.blocks.push(b);const box=D("#dBlocks");box.appendChild(renderUser(b));updatePlaceholders();focusBlock(b.id,0);scheduleSave()};
+  D("#dInvite").onclick=()=>{
+    let b=findBlock(S.lastUser)||S.doc.blocks.filter(x=>x.type==="user").slice(-1)[0];
+    if(!b){b=blankUser();S.doc.blocks.push(b);D("#dBlocks").appendChild(renderUser(b))}
+    const el=elementFor(b),t=el.querySelector(".utext");openPick(t,"",caretOffset(t));
+  };
+  D("#dHide").onclick=e=>{S.hideAI=!S.hideAI;D("#dBlocks").classList.toggle("hide-ai",S.hideAI);e.currentTarget.textContent=S.hideAI?"显示 AI 留言":"隐藏 AI 留言";e.currentTarget.setAttribute("aria-pressed",S.hideAI?"true":"false")};
+  D("#dMemory").onclick=e=>{S.memory=!S.memory;e.currentTarget.textContent="记忆 · "+(S.memory?"开":"关");e.currentTarget.setAttribute("aria-pressed",S.memory?"true":"false");toastD(S.memory?"邀请时会带上你授权的最近日记片段":"已关闭历史记忆")};
+  D("#dHistory").onclick=openHistory;
+  D("#dDel").onclick=async()=>{
+    if(!confirm("删除 "+dayText(S.date)+" 的整篇日记？这一步不能撤销。"))return;
+    try{localStorage.removeItem(localKey(S.date))}catch(e){}
+    const db=getDB();if(db)try{await db.doc("diary/"+S.date).delete()}catch(e){}
+    S.doc=blankDoc(S.date);render();setSave("已删除");toastD("这天清空了");
+  };
+  document.addEventListener("pointerdown",e=>{if(S.menu&&!e.target.closest("#dPick")&&!e.target.closest(".utext"))closePick()},true);
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.menu)closePick()});
+  addEventListener("beforeunload",()=>{if(S.dirty)flush()});
+}
+(async function init(){
+  wire();await loadChars();
+  const q=new URLSearchParams(location.search);
+  if(q.has("diary"))openDiary();
+})();
+})();
+</script>
 </body>
 </html>
