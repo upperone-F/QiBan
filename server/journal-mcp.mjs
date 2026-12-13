@@ -29,7 +29,7 @@ const dayTips = d => { const tip = [], ch = ((d && d.chat) || []).filter(x => x 
   return tip; };
 
 const TOOLS = [
-  { name: "journal_sources", description: "读某一天做手帐的原料：那天相册里每张照片的时间、经纬度、光圈快门 ISO 焦距（不含图本身），聊天原话，吃了吗，天气，还有那天的书摘（book）和身体数据（health），有就给。她在「交给」里传过、读得到拍摄时间的照片也在 photos 里，带 src，已经在本子里了，不用 publish。先调这个再决定用哪几张。",
+  { name: "journal_sources", description: "读某一天做手帐的原料：那天相册里每张照片的时间、经纬度、光圈快门 ISO 焦距（不含图本身），聊天原话，吃了吗，天气，还有那天写的日记正文（diary，只有她写的段落，AI 留言不在里面），书摘（book）和身体数据（health），有就给。她在「交给」里传过、读得到拍摄时间的照片也在 photos 里，带 src，已经在本子里了，不用 publish。先调这个再决定用哪几张。",
     inputSchema: { type: "object", properties: { date: { type: "string", description: "YYYY-MM-DD，9.27 这种也认" } }, required: ["date"] },
     run: a => api("GET", "/sources/" + fullDate(a.date)) },
   { name: "journal_publish_photo", description: "把相册里的一张照片放进本子（传成图片资源），返回 {url}。写 day 的 photos[].src 就用这个 url。只放要用的几张。",

@@ -9,8 +9,10 @@
  *   2. 存图（assets）：/journal/assets
  *   3. 推变化（SSE）：/journal/events，两个人、手机和 agent 改了都会推
  *   4. 页面要调的工具：/journal/tool/sync_talk、/journal/tool/get_kaomoji（转给你的 App，见 TOOL_HOOKS）
- *   5. 给 agent 读原料：/journal/sources/<YYYY-MM-DD>（照片 EXIF + 聊天 + 吃了吗 + 天气 + 书摘 + 健康）
+ *   5. 日记角色：GET /journal/characters、POST /journal/reply（Key 只在服务端，未配模型时用本地模板，mode=demo）
+ *   6. 给 agent 读原料：/journal/sources/<YYYY-MM-DD>（照片 EXIF + 聊天 + 吃了吗 + 天气 + 书摘 + 健康 + 日记正文）
  *      和 /journal/photos/<id>/publish（把相册里的一张图放进本子，返回 url）、/journal/photos/<id>/raw（给 agent 看原图）
+ *   7. 一键排版：GET /journal/capabilities、POST /journal/build（把某天日记直接做成手帐页，不用外部 agent）
  *
  * 你已经有自己的数据库和相册的话：保持这些路径和返回格式不变，把 sources / publish / TOOL_HOOKS 里读文件的地方换成你自己的就行。
  */
@@ -22,6 +24,26 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/* 零依赖读 .env：和 ai-engine 共用同一份配置，用户只填一个 LLM_API_KEY 即可。
+   先项目根、再 ai-engine/.env；进程里已有的环境变量优先，不被覆盖。 */
+function loadDotEnv(file) {
+  try {
+    for (const raw of fss.readFileSync(file, "utf8").split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq < 1) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+      if (!(key in process.env)) process.env[key] = val;
+    }
+  } catch { /* 没这个文件就用进程环境变量 */ }
+}
+loadDotEnv(path.join(HERE, "..", ".env"));
+loadDotEnv(path.join(HERE, "..", "ai-engine", ".env"));
+
 const PORT = +(process.env.PORT || 8787);
 const TOKEN = process.env.JOURNAL_TOKEN || "";
 const DATA = path.resolve(process.env.JOURNAL_DATA || path.join(HERE, "journal-data"));
@@ -34,19 +56,212 @@ const FOOD_FILE = process.env.FOOD_FILE || path.join(DATA, "sources", "food.json
 const BOOK_FILE = process.env.BOOK_FILE || path.join(DATA, "sources", "book.json");        // 书摘：{"2026-09-27":[{book,author,ch,quote,note,who,t}]}
 const HEALTH_FILE = process.env.HEALTH_FILE || path.join(DATA, "sources", "health.json");  // 健康：{"2026-09-27":[{k,n,v,s}]}，心情经期这类私密的别放
 const TALK_LOG = path.join(DATA, "talk.jsonl");
+/* 日记里的 AI 角色：配置只在服务端读，前端拿不到系统提示词和 API Key */
+const CHARACTERS_FILE = process.env.CHARACTERS_FILE || path.join(HERE, "characters.json");
+/* 唯一必填的是 LLM_API_KEY；地址和模型都有默认值，留空即可 */
+const LLM_BASE_URL = (process.env.LLM_BASE_URL || process.env.OPENAI_BASE_URL || "https://api.deepseek.com/v1").replace(/\/$/, "");
+const LLM_API_KEY = process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || "";
+const LLM_MODEL = process.env.LLM_MODEL || process.env.OPENAI_MODEL || "deepseek-chat";
+const REPLY_TIMEOUT_MS = +(process.env.REPLY_TIMEOUT_MS || 15000);
+/* 一键排版：把日记做成手帐页。BUILD_MODEL 可单独指定，没配就用 LLM_MODEL */
+const BUILD_MODEL = process.env.BUILD_MODEL || LLM_MODEL;
+const BUILD_TIMEOUT_MS = +(process.env.BUILD_TIMEOUT_MS || 60000);
+const BUILD_PROMPT_FILE = process.env.BUILD_PROMPT_FILE || path.join(HERE, "build-prompt.md");
 
 const ok = (res, code, body, type = "application/json; charset=utf-8") => {
   res.writeHead(code, { "Content-Type": type, "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, PUT, POST, DELETE, OPTIONS", "Cache-Control": "no-store" });
   res.end(body == null ? "" : typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 };
+/* 9.27 / 2026-09-27 都认，统一成 YYYY-MM-DD（跟 MCP 工具一致） */
+const fullDate = d => {
+  const s = String(d || ""); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = s.match(/^(\d{1,2})[.\/](\d{1,2})$/); if (!m) return s;
+  const now = new Date(); let y = now.getFullYear();
+  if (new Date(y, +m[1] - 1, +m[2]) > now) y -= 1;
+  return `${y}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+};
 const safe = s => String(s).replace(/[^\w.\-一-鿿]/g, "_").slice(0, 120);
 const kvFile = p => { const parts = p.split("/").filter(Boolean).map(safe); return path.join(DATA, "kv", ...parts) + ".json"; };
 const readBody = req => new Promise((r, j) => { const c = []; req.on("data", d => c.push(d)); req.on("end", () => r(Buffer.concat(c))); req.on("error", j); });
 const readJSON = async (f, d = null) => { try { return JSON.parse(await fs.readFile(f, "utf8")); } catch { return d; } };
+/* 日记正文也是那天的原料；只取用户写的段落，AI 留言不进手帐 */
+async function diaryLines(date) {
+  const doc = await readJSON(kvFile("diary/" + date), null);
+  if (!doc || !Array.isArray(doc.blocks)) return [];
+  return doc.blocks.filter(b => b && b.type === "user")
+    .map(b => String(b.text || "").replace(/@[^\s@]+/g, "").trim())
+    .filter(Boolean);
+}
+
+/* ---------- 日记角色：配置 / 降级 / 安全 / 模型代理 ---------- */
+let charCache = { at: 0, cfg: null };
+async function charConfig() {
+  if (charCache.cfg && Date.now() - charCache.at < 30000) return charCache.cfg;
+  const cfg = await readJSON(CHARACTERS_FILE, null);
+  if (!cfg || !Array.isArray(cfg.characters) || !cfg.characters.length) throw new Error("角色配置读不到：" + CHARACTERS_FILE);
+  charCache = { at: Date.now(), cfg }; return cfg;
+}
+/* 很轻的限流：挡住误触和连点，不做用户体系 */
+const rateMap = new Map();
+function rateOK(key, max = 20, ms = 60000) {
+  const now = Date.now(), r = rateMap.get(key) || { n: 0, at: now };
+  if (now - r.at > ms) { r.n = 0; r.at = now; }
+  r.n++; rateMap.set(key, r);
+  if (rateMap.size > 2000) for (const [k, v] of rateMap) if (now - v.at > ms) rateMap.delete(k);
+  return r.n <= max;
+}
+/* 没配模型时，本地按角色和关键词给一小段，保证整条流程可用（会标 mode=demo） */
+function pickFallback(c, text) {
+  const f = c.fallbacks || {}, t = String(text || "");
+  const hit = (...ks) => ks.some(k => t.includes(k));
+  let key = "default";
+  if (hit("?", "？", "怎么办", "为什么", "建议", "帮我", "该怎么", "如何解决")) key = "question";
+  else if (hit("跑通", "解决", "找到", "好了", "通过", "成功", "搞定", "平静下来", "头绪")) key = "progress";
+  else if (hit("报错", "bug", "Bug", "BUG", "代码", "异常", "编译", "debug", "调试")) key = "bug";
+  else if (hit("烦", "累", "难过", "沮丧", "焦虑", "压力", "不顺利", "糟糕", "崩溃", "烦人")) key = "negative";
+  const pool = (f[key] && f[key].length ? f[key] : f.default) || ["我在这儿，先陪你把这一句放一放。"];
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+async function callLLM(cfg, c, body) {
+  const sys = [
+    `你叫${c.name}。${c.persona || ""}`,
+    c.style ? `说话风格：${c.style}` : "",
+    c.interaction ? `互动规则：${c.interaction}` : "",
+    cfg.commonRules ? `共同规则：${cfg.commonRules}` : "",
+    "只输出给用户的那一小段回应本身。不要加角色名、标题、引号或解释。"
+  ].filter(Boolean).join("\n");
+  const parts = [`用户这次主动邀请你回应的日记段落：\n${body.text}`];
+  if (body.date) parts.push(`日期：${body.date}`);
+  if (body.context.length) parts.push(`当天更早写下的日记（仅供参考，不要复述）：\n${body.context.join("\n")}`);
+  if (body.memory.length) parts.push(`用户授权读取的历史日记片段（只允许引用这里真实出现过的事，不得编造）：\n${body.memory.join("\n")}`);
+  const r = await fetch(LLM_BASE_URL + "/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + LLM_API_KEY },
+    body: JSON.stringify({ model: LLM_MODEL, messages: [{ role: "system", content: sys }, { role: "user", content: parts.join("\n\n") }], temperature: Number(c.temperature ?? 0.8), max_tokens: 400, stream: false }),
+    signal: AbortSignal.timeout(REPLY_TIMEOUT_MS)
+  });
+  if (!r.ok) throw new Error("模型接口返回 " + r.status + " " + (await r.text().catch(() => "")).slice(0, 160));
+  const j = await r.json();
+  const raw = (j && j.choices && j.choices[0] && (j.choices[0].message?.content ?? j.choices[0].text)) || "";
+  const out = String(raw).trim().replace(/^["“']+/, "").replace(/["”']+$/, "").trim();
+  if (!out) throw new Error("模型没有返回内容");
+  return out.slice(0, +(cfg.replyLimit || 500));
+}
 
 /* ---------- 推送 ---------- */
 const clients = new Set();
 const push = (p, data) => { const line = `data: ${JSON.stringify({ path: p, data })}\n\n`; clients.forEach(c => c.write(line)); };
+async function writeKV(p, data) {
+  const f = kvFile(p); await fs.mkdir(path.dirname(f), { recursive: true });
+  await fs.writeFile(f, JSON.stringify(data)); push(p, data); return { ok: 1 };
+}
+
+/* ---------- 一键排版：日记 → 手帐页 ----------
+   日记正文是原料主角，模型只给一页 day/<M.D>；原话核对用现成的 checkWords，不过就喂回去重试一次。
+   没配 Key（或调用失败）时用本地确定性生成一页演示页，整条链路离线也能走通。 */
+let kitCache = { at: 0, kit: null };
+async function buildKit() {
+  if (kitCache.kit && Date.now() - kitCache.at < 60000) return kitCache.kit;
+  const kit = await readJSON(path.join(HERE, "journal-kit.json"), { layouts: [], styles: [] });
+  kitCache = { at: Date.now(), kit }; return kit;
+}
+const SHEET_STICKERS = ["seal", "tape", "shape", "handdrawn", "word", "kaomoji"];
+async function buildStickers() {
+  const d = await readJSON(path.join(HERE, "sticker-catalog.json"), { items: [], cats: {} });
+  const pick = {};
+  for (const c of SHEET_STICKERS) { const L = (d.items || []).filter(x => x.c === c).slice(0, 5); if (L.length) pick[c] = L.map(x => ({ c: x.c, k: x.k, n: x.n || x.g || "" })); }
+  return pick;
+}
+/* 原料预加工：给模型的照片去掉大字段，只留拼页需要的；带 src 的标出来 */
+function buildMaterial(src, lines) {
+  const photos = (src.photos || []).slice(0, 30).map(p => {
+    const o = { id: p.id, t: p.t, lat: p.lat, lon: p.lon, f: p.f, shutter: p.shutter, iso: p.iso, focal: p.focal, model: p.model };
+    if (p.src) o.src = p.src;
+    return o;
+  });
+  return { date: src.date, day: src.day, diary: lines, photos, chat: (src.chat || []).slice(0, 60), food: src.food || null,
+    wx: src.wx || null, book: (src.book || []).slice(0, 8), health: (src.health || []).slice(0, 8) };
+}
+function extractJSON(raw) {
+  let s = String(raw || "").trim();
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i); if (fence) s = fence[1].trim();
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new Error("模型没有返回 JSON 对象");
+  try { return JSON.parse(s.slice(a, b + 1)); }
+  catch (e) { try { return JSON.parse(s.slice(a, b + 1).replace(/,\s*([}\]])/g, "$1")); } catch { throw new Error("模型返回的 JSON 解析不了：" + e.message); } }
+}
+/* build 路径专属：prompt 要求 p1 逐句摘自日记，所以这里也逐句核一遍（通用 checkWords 不管 p1） */
+function checkP1(doc, lines) {
+  const p1 = String((doc && doc.text && doc.text.p1) || "");
+  if (!p1) return [];
+  const hay = lines.map(norm).join(""), bad = [];
+  for (const part of p1.split(/[。！？!?；;\n]+/).map(s => s.trim()).filter(s => s.length > 1))
+    if (!hay.includes(norm(part))) bad.push({ 哪里: "text.p1", 写的: part.slice(0, 200), 那天最像的原话: String(lines[0] || "").slice(0, 200) });
+  return bad;
+}
+async function callBuild(modelMaterial, kit, extras, retryNote) {
+  const prompt = await fs.readFile(BUILD_PROMPT_FILE, "utf8");
+  const sys = [prompt,
+    "\n可用版式：" + (kit.layouts || []).map(x => `${x.id}=${x.name}`).join("、"),
+    "可用风格：" + (kit.styles || []).map(x => `${x.id}=${x.name}`).join("、"),
+    "可用贴纸（c/k/n）：" + JSON.stringify(extras.stickers)].join("\n");
+  const user = JSON.stringify(modelMaterial) + (retryNote ? "\n\n上一次生成被原话核对退回，问题如下，请照「那天最像的原话」原样重抄后重写整页 JSON：\n" + retryNote : "");
+  const r = await fetch(LLM_BASE_URL + "/chat/completions", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + LLM_API_KEY },
+    body: JSON.stringify({ model: BUILD_MODEL, messages: [{ role: "system", content: sys }, { role: "user", content: user }], temperature: 0.5, max_tokens: 2600, stream: false, response_format: { type: "json_object" } }),
+    signal: AbortSignal.timeout(BUILD_TIMEOUT_MS)
+  });
+  if (!r.ok) throw new Error("排版接口返回 " + r.status + " " + (await r.text().catch(() => "")).slice(0, 180));
+  const j = await r.json();
+  const raw = j && j.choices && j.choices[0] && (j.choices[0].message?.content ?? j.choices[0].text);
+  return extractJSON(raw);
+}
+/* 无模型时的确定性演示页：日记原文就是 p1 / quote / chat，保证原话核对一定过 */
+function demoPage(day, src, lines) {
+  const title = String(lines[0] || day).split(/[。！？!?；;，,]/)[0].slice(0, 12).replace(/[、：:]$/, "") || day;
+  const photos = (src.photos || []).filter(p => p.src).slice(0, 6).map((p, i) => ({ src: p.src, t: p.t,
+    ...(p.lat != null ? { lat: p.lat, lon: p.lon } : {}), note: "", role: i === 0 ? "hero" : undefined }));
+  const say = lines.slice(0, 6).map((p, i) => ({ w: "her", t: "", p, g: "diary", ph: 0 }));
+  return { day, status: "done", by: "me", mode: "demo", title, at: (src.wx && src.wx.at) || "",
+    layout: photos.length >= 4 ? "polaroid" : photos.length ? "cover" : "column", style: "qingmo",
+    text: { p1: lines.join(" "), quote: lines.length ? { p: lines[0], t: "" } : undefined },
+    chat: say, photos, geo: (src.geo || []).filter(g => g[1] != null), shots: (src.shots || []).slice(0, 40),
+    steps: [{ a: "读这天的日记", b: `${lines.length} 段`, ok: true }, { a: "排成一页", b: "演示排版（没配模型）", ok: true }], ts: Date.now() };
+}
+/* 生成一页 → 原话核对 → 写回；返回 {mode, steps, bad} */
+async function makeDay(date, ask) {
+  const src = await sources(date);
+  const k = src.day;
+  let lines = src.diary.slice();
+  if (!lines.length && ask && ask.text) lines = String(ask.text).split(/\n+/).map(x => x.replace(/^把这天的日记排成一页[:：]?/, "").trim()).filter(Boolean);
+  const started = { a: "读这天的日记", b: `${lines.length} 段`, ok: true };
+  if (!lines.length) throw new Error("这天还没有日记正文，先写几段再做成手帐");
+  const steps = [started];
+  await writeKV("day/" + k, { day: k, status: "making", by: "me", steps, ts: Date.now() });  // 让手机先亮「在做」
+  let doc, mode, degraded;
+  if (LLM_API_KEY) {
+    try {
+      const kit = await buildKit(), extras = { stickers: await buildStickers() };
+      const material = buildMaterial(src, lines);
+      let note = "";
+      for (let i = 0; i < 2; i++) {
+        const draft = await callBuild(material, kit, extras, note);
+        const cand = { ...draft, day: k, status: "done", by: "me", ts: Date.now(), steps: steps.concat([{ a: "挑照片、挑原话、排版式", b: "", ok: true }]) };
+        const bad = [...await checkWords(k, cand), ...checkP1(cand, lines)];
+        if (!bad.length) { doc = cand; mode = "llm"; break; }
+        note = JSON.stringify(bad).slice(0, 1800);
+      }
+      if (!doc) throw new Error("原话核对两次都没过，改用本地演示排版");
+    } catch (e) { console.error("一键排版失败，改用本地演示排版：", e.message); degraded = e.message; }
+  }
+  if (!doc) { doc = demoPage(k, src, lines); mode = "demo"; }
+  doc.day = k; doc.status = "done"; doc.by = doc.by || "me"; doc.ts = Date.now();
+  if (degraded) doc.degraded = degraded;
+  await writeKV("day/" + k, doc);
+  if (ask && ask.id) await writeKV("ask/" + ask.id, { ...ask, status: "done" });
+  return { day: k, mode, doc, degraded: degraded || null };
+}
 
 /* ---------- 页面要调的工具：你的 App 有就转过去 ---------- */
 /* 吃了吗：设了 HAVE_YOU_EATEN_URL 就从它的 GET /api/food 读整本，按日期摊开成 FOOD_FILE 一样的结构，不用改吃了吗。
@@ -111,6 +326,10 @@ async function checkWords(k, doc) {
   const date = keys.filter(x => x <= today).pop() || keys.pop();
   const orig = (date && all[date]) || [];
   const pool = { her: orig.filter(o => o.w === "her"), me: orig.filter(o => o.w !== "her") };
+  // 日记正文也算那天「她写下的原话」，手帐里可以照原句引用
+  const y0 = new Date().getFullYear(), md = String(mo).padStart(2, "0") + "-" + String(da).padStart(2, "0");
+  const dk = date || (md > today.slice(5) ? `${y0 - 1}-${md}` : `${y0}-${md}`);
+  (await diaryLines(dk)).forEach(p => pool.her.push({ p, t: "" }));
   const find = (t, whos) => { const n = norm(t); if (!n) return null; for (const w of whos) for (const o of pool[w]) if (norm(o.p).includes(n)) return o; return null; };
   const near = (t, whos) => { let best = "", s = -1; for (const w of whos) for (const o of pool[w]) { const v = similar(t, o.p); if (v > s) { s = v; best = o.p; } } return String(best).slice(0, 200); };
   const bad = [];
@@ -162,6 +381,7 @@ async function sources(date) {
     wx = { code: D.weather_code[0], hi: D.temperature_2m_max[0], lo: D.temperature_2m_min[0], mm: D.precipitation_sum[0], wind: D.wind_speed_10m_max[0], src: "open-meteo" };
   } catch {}
   return { date, day: `${+date.slice(5, 7)}.${+date.slice(8, 10)}`, photos, geo: photos.filter(p => p.lat != null).map(p => [p.t, p.lat, p.lon, p.id]), shots: photos.map(p => p.t), chat, food, wx,
+    diary: await diaryLines(date),
     book: ((await readJSON(BOOK_FILE, {}))[date]) || [], health: ((await readJSON(HEALTH_FILE, {}))[date]) || [] };
 }
 async function publishPhoto(id) {
@@ -185,7 +405,9 @@ http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://x");
     if (req.method === "OPTIONS") return ok(res, 204);
     if (u.pathname === "/" || u.pathname === "/index.html") {           // 页面本身：把 API 地址填进去
-      let html = await fs.readFile(PAGE, "utf8");
+      let html;
+      try { html = await fs.readFile(PAGE, "utf8"); }
+      catch { return ok(res, 410, { error: "旧「同页」页面已随 book/ 一起移除；栖伴请访问 web/ 开发服务器（默认 5173）。本服务只保留 /journal/* 数据接口。" }); }
       html = html.replace('<meta name="journal-api" content="">', `<meta name="journal-api" content="/journal">`);
       return ok(res, 200, html, "text/html; charset=utf-8");
     }
@@ -200,6 +422,45 @@ http.createServer(async (req, res) => {
       res.write(": hi\n\n"); clients.add(res); const t = setInterval(() => res.write(": ping\n\n"), 25000);
       req.on("close", () => { clients.delete(res); clearInterval(t); }); return;
     }
+    /* 日记 mode：角色清单（公开字段，不给系统提示词） */
+    if (rest === "characters" && req.method === "GET") {
+      const cfg = await charConfig();
+      return ok(res, 200, { characters: cfg.characters.map(c => ({ id: c.id, name: c.name, avatar: c.avatar, color: c.color, intro: c.intro, tag: c.tag, style: c.style, memory: !!(c.memory && c.memory.enabled) })) });
+    }
+    /* 日记 mode：被 @ 邀请后生成一次回应。只在服务端碰模型，前端拿不到 Key */
+    if (rest === "reply" && req.method === "POST") {
+      if (!rateOK(tk || req.socket.remoteAddress || "anon")) return ok(res, 429, { error: "邀请太频繁了，歇一会儿再试" });
+      const b = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+      const cfg = await charConfig();
+      const c = cfg.characters.find(x => x.id === b.characterId);
+      if (!c) return ok(res, 404, { error: "角色不存在" });
+      const text = String(b.text || "").trim().slice(0, 2000);
+      if (!text) return ok(res, 400, { error: "还没有写下要回应的段落" });
+      const clean = arr => (Array.isArray(arr) ? arr : []).map(x => String(x == null ? "" : x).slice(0, 500)).filter(Boolean).slice(0, 12);
+      const payload = { text, date: String(b.date || "").slice(0, 10), context: clean(b.context), memory: clean(b.memory) };
+      let reply, mode, degraded;
+      if ((cfg.safety.keywords || []).some(k => text.includes(k))) { reply = cfg.safety.reply; mode = "safety"; }
+      else if (LLM_API_KEY) {
+        try { reply = await callLLM(cfg, c, payload); mode = "llm"; }
+        catch (e) { console.error("日记角色回应失败，改用本地模板：", e.message); reply = pickFallback(c, text); mode = "demo"; degraded = e.message; }
+      } else { reply = pickFallback(c, text); mode = "demo"; }
+      return ok(res, 200, { text: reply, mode, character: { id: c.id, name: c.name, avatar: c.avatar, color: c.color }, ...(degraded ? { degraded } : {}) });
+    }
+    /* 一键排版：把某天的日记做成手帐页，写进 day/<日期>，页面收到 SSE 自动出「做好了」 */
+    if (rest === "build" && req.method === "POST") {
+      if (!rateOK("build:" + (tk || req.socket.remoteAddress || "anon"), 6, 60000)) return ok(res, 429, { error: "排版太频繁了，歇一会儿再试" });
+      const b = JSON.parse((await readBody(req)).toString("utf8") || "{}");
+      const date = fullDate(b.date);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return ok(res, 400, { error: "要一个 YYYY-MM-DD 的日期" });
+      const askId = String(b.askId || "").slice(0, 80);
+      const ask = askId ? await readJSON(kvFile("ask/" + askId), null) : null;
+      const r = await makeDay(date, ask);
+      return ok(res, 200, { ok: 1, day: r.day, mode: r.mode, title: r.doc.title || "", sub: r.doc.sub || "",
+        photos: (r.doc.photos || []).length, degraded: r.degraded, steps: r.doc.steps });
+    }
+    /* 前端探测：后端能不能一键排版、走的是真模型还是演示 */
+    if (rest === "capabilities" && req.method === "GET")
+      return ok(res, 200, { build: true, mode: LLM_API_KEY ? "llm" : "demo", llmModel: BUILD_MODEL });
     if (rest.startsWith("kv/")) {
       const p = rest.slice(3);
       if (p.endsWith("/")) {                                            // 列一个集合

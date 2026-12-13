@@ -1,2 +1,9 @@
 .DS_Store
 server/journal-data/
+web/node_modules/
+web/dist/
+ai-engine/.env
+ai-engine/__pycache__/
+ai-engine/**/__pycache__/
+ai-engine/.pytest_cache/
+.workbuddy/

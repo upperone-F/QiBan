@@ -3,18 +3,21 @@
 这份讲清楚三件事：页面要什么接口、agent 要什么工具、她在手机上说「做 9.27 的日记」之后整条链怎么走。
 参考实现都在这个文件夹里，零依赖，Node 18+ 能直接跑：
 
+> 旧「同页」的单文件页面（`../book/app.html`、`../book/index.html`）已从仓库移除，这份文档里提到「页面」的地方指的是那套旧页面。
+> 现在 `journal-server.mjs` 只提供 `/journal/*` 数据接口，栖伴（`web/` + `ai-engine/`）正是通过它读写 JSON KV；
+> 直接访问 `/` 会返回 410。贴纸画法已抽进 `web/src/components/scrapbook/stickers*.js`。
+
 | 文件 | 是什么 |
 |---|---|
-| `../book/app.html` | 整个 App（主页 + 选日子 + 交给枫 + 编辑器），一个文件，空的，部署用这份 |
-| `../book/index.html` | 同一个 App 带演示数据，只给仓库首页那台假手机看 |
 | `journal-backend.js` | 已经内嵌在页面里的适配层，单独放一份方便看 |
 | `journal-server.mjs` | 参考后端：存数据、存图、推送、给 agent 读原料 |
 | `journal-mcp.mjs` | 给 agent 的 MCP 工具（stdio），包在后端外面 |
+| `characters.json` | 日记模式里的小满 / 阿序 / 小柚：人格、说话风格、互动规则、系统提示词素材、降级回复、安全回复 |
 | `AGENT.md` | agent 做一页的步骤 |
 
 ## 三种跑法
 
-1. **只想自己拼着玩**：只要 `book/app.html`，浏览器直接打开。没有后端时全部存在这台设备（localStorage）。
+1. **只想自己拼着玩**：从 git 历史里 checkout 出 `book/app.html`，浏览器直接打开。没有后端时全部存在这台设备（localStorage）。
 2. **在 claude.ai 里**：页面用 Claude 自己的运行时（db / assets / mcp），这一层什么都不做。
 3. **装进你自己的 App / 手机**：跑一个后端（参考实现，或者你的 App 自己写同样的路由），页面就自动换成后端存，两个人和 agent 都看得到同一份。
 
@@ -22,7 +25,7 @@
 cd server
 JOURNAL_TOKEN=换成一串随机字 node journal-server.mjs
 # 手机打开 http://<这台机器的地址>:8787/?token=同一串字
-# 想放进自己 App 的 WebView：加载同一个地址；或者把 book/app.html 打包进 App，
+# 想放进自己 App 的 WebView：加载同一个地址；或者把旧页面 app.html 打包进 App，
 #   注入 window.JOURNAL_API="https://你的域名/journal"; window.JOURNAL_TOKEN="…"
 ```
 
@@ -58,13 +61,69 @@ JOURNAL_TOKEN=换成一串随机字 node journal-server.mjs
 | `notes` | 随机 | 批注 `{id, day, who:"her"|"me", text, at, re, b, fx, fy}`，`re` 指向这一串的第一条 | 两边 |
 | `ask` | 随机 | 点「交给枫」留下的请求 `{id, day, text, photos, photo_meta?, at, status:"new"|"done"}`，`photo_meta` 按照片地址给拍摄信息 | 页面 / agent |
 | `cfg` | `main` | 设置：署名、贴纸栏顺序、颜文字增删、贴纸备注和隐藏 | 页面 |
+| `diary` | `2026-12-01` | **日记模式的整篇日记**，见下面「diary/<日期>」 | 页面 |
 | `wx` | `9.27` | 手填或 agent 补的天气 `{code, hi, lo, mm, wind, sun, at, src}` | 两边 |
 | `mine` | 随机 | 她传的贴纸和照片 `{id, note, cat, g, kind, w, h, src, asset, day}` | 页面 |
 
 `page.stk[]` 每一项：`{c:分类, k:键, who, x, y, r, s, w, h?, t?, st?, m?, u?}`。
 `c:"text"` 是人自己打的字（`m` 是字的内容），`c:"pic"` 是放进来的照片（`k` 指向 `mine` 里那张），agent 要看人写了什么就看这两种。agent 多给的那天的照片、分了组的原话不是贴纸，是正文下面的板块（`data-b` 以 `x-` 开头）：`page.xhide` 记着人藏了哪几块，`page.area` 里两头都是 `x-` 的是这几块之间的对调，挂在线上的在 `page.hung`。（早先的版本贴成过 `c:"dpic"` / `c:"dq"` 贴纸，打开时会换成板块。）
 
-### 2. 图
+#### diary/<日期>：日记模式的一整篇
+
+一篇日记是一份 JSON：`{id, date, title, blocks:[…], createdAt, updatedAt}`。`blocks` 按书写顺序排，两种块：
+
+| type | 字段 |
+|---|---|
+| `user` | `{id, type:"user", text, at}` —— 用户自己写的段落 |
+| `agent` | `{id, type:"agent", characterId, refId, text, at, collapsed, pending?, error?, mode?}` —— `refId` 指向触发它的用户段落；`mode` 为 `llm` / `demo` / `safety` |
+
+用户段落和 AI 留言在同一篇里交替出现；删除 `agent` 块不影响 `user` 块，改正文也不会重新生成旧留言。
+
+### 2. 日记角色（@ 邀请）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/characters` | 角色公开字段 `[{id,name,avatar,color,intro,tag,style,memory}]`，不给系统提示词 |
+| POST | `/reply` | 生成一次回应。body `{characterId, date, text, context:[], memory:[]}` → `{text, mode, character}` |
+
+`text` 是本次邀请关联的用户段落；`context` 是当天更早的正文，`memory` 只有用户打开「记忆」时才会带最近 7 天、经授权的日记片段。服务端先过一遍安全关键词，命中的话直接回 `mode:"safety"` 的求助指引，不进模型。
+
+模型只跑在服务端，前端永远看不到 Key：
+
+```bash
+LLM_BASE_URL=https://你的模型服务/v1   # 或 OPENAI_BASE_URL
+LLM_API_KEY=……                        # 或 OPENAI_API_KEY
+LLM_MODEL=gpt-4o-mini                  # 或 OPENAI_MODEL
+REPLY_TIMEOUT_MS=15000                 # 可选，默认 15 秒
+CHARACTERS_FILE=/路径/characters.json   # 可选
+```
+
+没配 Key 时接口照常工作，用 `characters.json` 里的角色化短句回应并标 `mode:"demo"`（页面会显示「演示回应」），整条写作 → 邀请 → 保存流程可以离线走通。请求失败时返回 JSON `{error}`，页面保留正文并显示重试。
+
+### 2½. 一键排版：日记 → 手帐页
+
+页面点「做成手帐」后，不用外部 agent 就能把这天日记排成一页。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/capabilities` | `{build:true, mode:"llm"\|"demo", llmModel}`。页面据此决定调一键排版还是等外部 agent |
+| POST | `/build` | body `{date, askId?, text?}`（`date` 收 `YYYY-MM-DD` 或 `9.27`）→ `{ok, day, mode, title, photos, degraded, steps}` |
+
+流程：读 `sources/<日期>` 和 `diary/<日期>`（AI 留言不取）→ 先写一条 `day/<M.D>` 的 `status:"making"`（手机亮「在做」、进度实时推）→ 调模型生成一页 → 后端逐句核对原话（`chat` / `quote` / 正文 `<her>` / **一键排版额外核对 `text.p1`**），不过就把「那天最像的原话」喂回去重写一次 → 写 `day/<M.D>` 的 `status:"done"`，推 SSE，页面出「做好了」，同时把 `ask/<id>` 标 `done`。
+
+生成规则在 [`build-prompt.md`](build-prompt.md)（浓缩自 `AGENT.md`，强调日记正文是主角、原话一字不改、只输出 JSON）。可用版式/风格从 `journal-kit.json` 读，贴纸候选从 `sticker-catalog.json` 读。可选环境变量：
+
+```bash
+BUILD_MODEL=gpt-4o-mini            # 排版单独用的模型，没配就用 LLM_MODEL
+BUILD_TIMEOUT_MS=60000             # 排版超时，默认 60 秒
+BUILD_PROMPT_FILE=/路径/prompt.md  # 自定义生成规则
+```
+
+**没配模型 Key（或调用/核对失败）时**：本地确定性生成一页演示页——日记原文直接当 `p1` / `quote` / `chat`，默认版式，标 `mode:"demo"`、`degraded` 带原因。因为引用全是日记原文，一定过原话核对。整条「写日记 → @角色 → 做成手帐 → 打开这一页」链路离线也能走通。原话核对的原理见下面「写回一页」，`diaryLines()` 把日记正文也算作「她写下的原话」。
+
+agent 那条路（MCP 工具 + `AGENT.md`）仍然保留：页面优先用 `/build`，老后端没有 `/capabilities` 时才退回 `sync_talk` 等 agent 做页。两条路都写同一个 `day/<日期>`，互不冲突。
+
+### 3. 图
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -74,7 +133,7 @@ JOURNAL_TOKEN=换成一串随机字 node journal-server.mjs
 
 页面会把手机照片缩到 1000px、JPEG 0.8 再传。
 
-### 3. 页面要调的工具
+### 4. 页面要调的工具
 
 `POST /tool/<名字>`，body `{server:"连环", args:{…}}`，返回工具结果。`server` 是页面里写死的名字，参考后端不看它，照收就行。
 
@@ -84,7 +143,7 @@ JOURNAL_TOKEN=换成一串随机字 node journal-server.mjs
 参考实现里 `sync_talk` 先写进 `journal-data/talk.jsonl`；设了 `TALK_WEBHOOK` 就再 POST 给你们聊天的那一边。
 
 
-### 4. 联动「吃了吗」
+### 5. 联动「吃了吗」
 
 本子里的「吃了吗」栏直接读另一个开源项目 [吃了吗](https://github.com/TangfanOVO/have-you-eaten) 的记录：**哪天提到过吃吃喝喝，过多久都能回到那天调出来**，做那天的吃喝菜单、贴小票。
 
@@ -117,6 +176,7 @@ agent 是跟她一起过日子、有记忆的那个 AI，不是一个没记忆�
   "geo":   [["10:39",-34.91,138.61,"IMG_5123"]],
   "shots": ["10:12","10:18","10:39"],
   "chat":  [{"w":"her","t":"09:46","p":"今天想去动物园看小鸡"}],
+  "diary": ["今天把后端跑通了，终于松了口气。"],
   "food":  {"meal":"午饭","at":"Hahndorf 德国村","t":"14:18","items":[["猪肘","好吃"]],"q":"奶味好重"},
   "wx":    {"code":3,"hi":20.9,"lo":11.5,"mm":0,"wind":15.5,"src":"open-meteo"},
   "book":  [{"book":"小王子","author":"圣埃克苏佩里","ch":"第二十一章","quote":"原文一段","note":"谁说的评语，可以没有","who":"me","t":"00:42"}],
@@ -127,6 +187,7 @@ agent 是跟她一起过日子、有记忆的那个 AI，不是一个没记忆�
 - **照片**：你的相册在哪就从哪读。每张要有拍摄时间、经纬度、光圈、快门、ISO、焦距；**原图才有 EXIF**，压缩过、截图、别的 App 存下来的通常没有，那就留空，别编。本子里「交给」传的照片，页面会在缩小之前从原图读出这些（JPEG、HEIC 都读），放进 `ask` 的 `photo_meta`，参考后端的 sources 会把它们并进那天的照片。
   参考实现读 `sources/photos.json`（格式：`[{id, local:"2026-09-27 10:39", lat, lon, f, shutter, iso, focal, model, jpg}]`，`jpg` 是转好的 JPEG 文件名，HEIC 要先转）。
 - **聊天**：按日期取原话，不改字。参考实现读 `sources/chat.json`。
+- **日记**（可选）：那天在日记模式写下的正文段落，参考实现从 `kv/diary/<YYYY-MM-DD>.json` 里只取 `type:"user"` 的块（AI 留言不取）。页面点「做成手帐」时会把日记带进「交给」聊天，`ask` 记录带 `from:"diary"`；写页时日记里的句子也算「她写下的原话」，能过原话核对，照原句引用即可。
 - **吃了吗**：参考实现读 `sources/food.json`，装了吃了吗就设 `HAVE_YOU_EATEN_URL`，见上面「联动吃了吗」。
 - **天气**：有 GPS 就用 open-meteo 的历史接口补（免费，不用 key）。
 - **书摘**（可选）：那天一起读书时引的原文和说的话、读书 App 里的划线。参考实现读 `sources/book.json`（`{"2026-09-27":[{book, author, ch, quote, note, who:"her"|"me", t}]}`），没有就是空的。
@@ -198,6 +259,22 @@ agent 只给原料，**路线、快门条、坐标、邮戳、哪些零件该藏
 他下次读 journal_read_page(9.27) 就知道她改了什么、说了什么
 ```
 
+如果她是从**日记**来的（首页「写今天」→ 写日记 →「做成手帐」），默认走更短的一条：
+
+```
+写日记（@角色留回应，正文存 diary/<日期>）
+   │  点「做成手帐」→ 自动发送
+   ▼
+POST /journal/build {date, askId}  →  服务端读 diary + sources
+   1. 写 day/<M.D> status:"making"（手机亮「在做」）
+   2. 调模型按 build-prompt.md 出 JSON（配了 Key）；没配就本地演示排版
+   3. 原话核对，不过喂回去重写一次；再写 day status:"done" + 关 ask
+   ▼
+聊天页出「做好了」，点开就是能改的手帐页
+```
+
+agent 那条路仍然在，页面探测到后端没有 `/capabilities` 时才退回它；两条路都写同一个 `day/<日期>`。
+
 `journal-mcp.mjs` 已经把上面这些包成工具：`journal_sources`、`journal_publish_photo`、`journal_progress`、`journal_write_day`、`journal_read_page`、`journal_reply_note`、`journal_asks`，还有看照片的 `journal_look_photo`、列版式风格的 `journal_kit`、自己留批注的 `journal_add_note`。
 你那边已经有自己的 MCP 服务的话，把这几个工具照抄进去（**名字和参数别改**，AGENT.md 是照着这套写的）。
 
@@ -208,8 +285,7 @@ claude mcp add journal -e JOURNAL_URL=http://localhost:8787 -e JOURNAL_TOKEN=xxx
 
 ## 四、这个仓库里有什么
 
-- `book/app.html`：整个 App，一个文件，空的，部署用这份。
-- `book/index.html`：同一个 App 带演示数据（照片是作者自己拍的，话是改写过的演示句），只给假手机看，别拿去部署。
+- `book/`：已从仓库移除（旧「同页」的单文件 App，演示照片是作者自己拍的）。需要时从 git 历史里 checkout。
 - `server/`：这份文档、`journal-server.mjs`（参考后端）、`journal-mcp.mjs`（给 agent 的工具）、`journal-backend.js`（页面里那层适配，单独放一份方便看）、`AGENT.md`。
 - 贴纸素材各自的出处和许可见仓库根目录的 `NOTICE.md`。
 - 不带的：Clawd on Desk 的螃蟹、三花猫、云宝动图。那组美术保留所有权利，不能再发，想用请去 [clawd-on-desk](https://github.com/rullerzhou-afk/clawd-on-desk) 问作者。
