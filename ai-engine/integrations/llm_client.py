@@ -1,9 +1,14 @@
-"""OpenAI 兼容 chat/completions 调用。失败直接抛错，由角色引擎决定降级。"""
+"""OpenAI 兼容 chat/completions 调用。失败直接抛错，由角色引擎决定降级。
+
+配置来自模型中心（agent/model_hub.py）：每个用途（角色回应 / 手账排版 / 角色回信）
+可以用不同的模型，用户在界面上随时换。模型中心没配任何东西时退回 .env。
+"""
 from __future__ import annotations
 
 import httpx
 
-from config import LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_TIMEOUT
+from agent import model_hub
+from config import LLM_TIMEOUT
 
 
 async def chat(
@@ -13,23 +18,34 @@ async def chat(
     model: str | None = None,
     max_tokens: int = 400,
     json_mode: bool = False,
+    purpose: str = "reply",
+    config: dict | None = None,
 ) -> str:
-    if not LLM_BASE_URL or not LLM_API_KEY:
-        raise RuntimeError("没有配置模型接口")
+    cfg = config or model_hub.pick(purpose)
+    if not cfg:
+        raise RuntimeError("还没有配置模型接口")
+    base_url = str(cfg.get("base_url") or "").rstrip("/")
+    api_key = str(cfg.get("api_key") or "")
+    name = model or str(cfg.get("model") or "")
+
     payload = {
-        "model": model or LLM_MODEL,
+        "model": name,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
-    if json_mode:  # DeepSeek / OpenAI 兼容接口都认这个字段，模型只吐 JSON
-        payload["response_format"] = {"type": "json_object"}
-    headers = {
-        "Authorization": "Bearer " + LLM_API_KEY,
-        "Content-Type": "application/json",
-    }
-    async with httpx.AsyncClient(timeout=LLM_TIMEOUT, headers=headers) as client:
-        r = await client.post(LLM_BASE_URL + "/chat/completions", json=payload)
+    headers = {"Content-Type": "application/json"}
+    if api_key:  # 本地 Ollama 不需要 key
+        headers["Authorization"] = "Bearer " + api_key
+
+    async def post(body: dict) -> httpx.Response:
+        async with httpx.AsyncClient(timeout=LLM_TIMEOUT, headers=headers) as client:
+            return await client.post(base_url + "/chat/completions", json=body)
+
+    r = await post({**payload, **({"response_format": {"type": "json_object"}} if json_mode else {})})
+    if r.status_code == 400 and json_mode:
+        # 不是所有兼容接口都认 response_format；退一步再来一次，别因为这个字段白白降级
+        r = await post(payload)
     if not r.is_success:
         raise RuntimeError(f"模型 HTTP {r.status_code}: {r.text[:200]}")
     data = r.json()

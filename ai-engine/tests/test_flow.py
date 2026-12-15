@@ -77,7 +77,7 @@ def test_04_delete_and_regenerate():
 
 def test_05_llm_path_cleans_questions(monkeypatch):
     put_diary()
-    monkeypatch.setattr(character_engine, "has_llm", lambda: True)
+    monkeypatch.setattr(character_engine.model_hub, "available", lambda *a, **k: True)
 
     async def fake_chat(*a, **k):
         return "「今天被代码折腾得不轻，先歇一会儿。要不要和我说说？」"
@@ -90,7 +90,7 @@ def test_05_llm_path_cleans_questions(monkeypatch):
 
 def test_06_scrapbook_only_mirrors_user_text(monkeypatch):
     from agent import scrapbook_engine
-    monkeypatch.setattr(scrapbook_engine, "has_llm", lambda: False)  # 流程测试不碰真模型
+    monkeypatch.setattr(scrapbook_engine.model_hub, "available", lambda *a, **k: False)  # 流程测试不碰真模型
     put_diary()
     mention("xiaoman", "book-1")
     r = client.post(f"/api/scrapbook/{DATE}")

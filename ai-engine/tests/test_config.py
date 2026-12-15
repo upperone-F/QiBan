@@ -21,7 +21,7 @@ def test_no_key_is_demo(monkeypatch):
 
 def test_health_reflects_one_key(monkeypatch):
     monkeypatch.setattr(main, "LLM_API_KEY", "sk-test-only-key")
-    monkeypatch.setattr(main, "has_llm", lambda: True)
+    monkeypatch.setattr(main.model_hub, "available", lambda *a, **k: True)
     data = client.get("/api/health").json()
     assert data["ok"] == 1 and data["llm"] is True and data["keySet"] is True
     assert data["apiBase"].startswith("https://")

@@ -202,7 +202,7 @@ const barStyle = computed(() => {
   return { left: Math.max(8, Math.min(s.x + w / 2 - 120, (root.value?.clientWidth || 600) - 250)) + 'px', top: Math.max(6, s.y - 46) + 'px' }
 })
 
-defineExpose({ el: root })
+defineExpose({ el: root, deselect })
 </script>
 
 <template>

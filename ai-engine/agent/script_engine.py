@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 from agent import response_policy, tools
-from config import has_llm
+from agent import model_hub
 from integrations import llm_client
 
 OPS = {"await", "print", "card", "learn", "llm", "respond"}
@@ -178,7 +178,7 @@ async def run(character: dict, trigger: str, *, date: str, text: str = "",
         if op == "llm":
             instruction = str(resolve(step.get("instruction", ""), ctx)).strip()
             raw = ""
-            if has_llm():
+            if model_hub.available('reply'):
                 messages = [
                     {"role": "system", "content": (
                         f"你是「{character.get('name', '伙伴')}」，{character.get('persona', '')} "
@@ -195,7 +195,7 @@ async def run(character: dict, trigger: str, *, date: str, text: str = "",
                     ])},
                 ]
                 try:
-                    raw = await llm_client.chat(messages, temperature=float(character.get("temperature") or 0.8))
+                    raw = await llm_client.chat(messages, temperature=float(character.get("temperature") or 0.8), purpose="reply")
                 except Exception:
                     raw = ""
             content = response_policy.clean(raw, "advice") if raw else ""

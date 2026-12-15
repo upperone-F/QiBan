@@ -11,6 +11,7 @@
   characters_custom   用户自建角色
   subscriptions       已订阅角色
   user_profile        用户画像（只读给角色，不进日记正文）
+  letters             角色主动写来的回信（引用某天日记的原话）
 """
 from __future__ import annotations
 
@@ -299,3 +300,23 @@ async def save_profile(patch: dict) -> dict:
     current["updatedAt"] = now_iso()
     await tc.kv_put("user_profile", "me", current)
     return current
+
+
+# ---- 角色回信 ------------------------------------------------------------
+async def list_letters() -> list[dict]:
+    rows = await tc.kv_list("letters")
+    items = [r["data"] for r in rows if isinstance(r.get("data"), dict)]
+    return sorted(items, key=lambda x: str(x.get("created_at") or ""), reverse=True)
+
+
+async def get_letter(letter_id: str):
+    return await tc.kv_get("letters", letter_id)
+
+
+async def save_letter(record: dict) -> dict:
+    await tc.kv_put("letters", record["id"], record)
+    return record
+
+
+async def delete_letter(letter_id: str) -> None:
+    await tc.kv_delete("letters", letter_id)

@@ -73,7 +73,7 @@ def test_sticker_menu_only_supported_cats():
 
 
 def test_compose_local_when_no_llm(monkeypatch):
-    monkeypatch.setattr(engine, "has_llm", lambda: False)
+    monkeypatch.setattr(engine.model_hub, "available", lambda *a, **k: False)
     r = asyncio.run(engine.compose("2026-12-08", "12.8", LINES, "慢一点", {}))
     assert r["mode"] == "local"
     assert r["doc"]["text"]["p1"] == "\n\n".join(LINES)
@@ -92,7 +92,7 @@ def test_compose_uses_model_selection_verbatim(monkeypatch):
             "mystk": [{"c": "pet", "k": "capy", "b": "p1"}],
         }, ensure_ascii=False)
 
-    monkeypatch.setattr(engine, "has_llm", lambda: True)
+    monkeypatch.setattr(engine.model_hub, "available", lambda *a, **k: True)
     monkeypatch.setattr(engine.llm_client, "chat", fake_chat)
     r = asyncio.run(engine.compose("2026-12-08", "12.8", LINES, "慢一点", {}))
     doc = r["doc"]
@@ -107,7 +107,7 @@ def test_pinned_layout_and_style_win(monkeypatch):
     async def fake_chat(messages, **kw):
         return json.dumps({"title": "x", "layout": "poster", "style": "night", "p1": [0], "quote": 0})
 
-    monkeypatch.setattr(engine, "has_llm", lambda: True)
+    monkeypatch.setattr(engine.model_hub, "available", lambda *a, **k: True)
     monkeypatch.setattr(engine.llm_client, "chat", fake_chat)
     r = asyncio.run(engine.compose("2026-12-08", "12.8", LINES, "", {"layout": "two", "style": "mono"}))
     assert r["doc"]["layout"] == "two" and r["doc"]["style"] == "mono"
@@ -117,7 +117,7 @@ def test_model_failure_falls_back_to_local(monkeypatch):
     async def boom(messages, **kw):
         raise RuntimeError("模型 HTTP 500")
 
-    monkeypatch.setattr(engine, "has_llm", lambda: True)
+    monkeypatch.setattr(engine.model_hub, "available", lambda *a, **k: True)
     monkeypatch.setattr(engine.llm_client, "chat", boom)
     r = asyncio.run(engine.compose("2026-12-08", "12.8", LINES, "", {}))
     assert r["mode"] == "local"

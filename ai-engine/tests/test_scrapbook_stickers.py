@@ -24,7 +24,7 @@ def build():
 
 
 def test_exists_follows_the_page(monkeypatch):
-    monkeypatch.setattr(scrapbook_engine, "has_llm", lambda: False)
+    monkeypatch.setattr(scrapbook_engine.model_hub, "available", lambda *a, **k: False)
     put_diary()
     assert client.get(f"/api/scrapbook/{DATE}/exists").json()["exists"] is False
     assert build().status_code == 200
@@ -32,7 +32,7 @@ def test_exists_follows_the_page(monkeypatch):
 
 
 def test_dragged_stickers_are_saved(monkeypatch):
-    monkeypatch.setattr(scrapbook_engine, "has_llm", lambda: False)
+    monkeypatch.setattr(scrapbook_engine.model_hub, "available", lambda *a, **k: False)
     put_diary()
     build()
     r = client.put(f"/api/scrapbook/{DATE}/page", json={
@@ -48,7 +48,7 @@ def test_dragged_stickers_are_saved(monkeypatch):
 
 
 def test_rebuild_keeps_user_stickers(monkeypatch):
-    monkeypatch.setattr(scrapbook_engine, "has_llm", lambda: False)
+    monkeypatch.setattr(scrapbook_engine.model_hub, "available", lambda *a, **k: False)
     put_diary()
     build()
     client.put(f"/api/scrapbook/{DATE}/page", json={
@@ -62,7 +62,7 @@ def test_rebuild_keeps_user_stickers(monkeypatch):
 
 
 def test_bad_sticker_values_are_dropped(monkeypatch):
-    monkeypatch.setattr(scrapbook_engine, "has_llm", lambda: False)
+    monkeypatch.setattr(scrapbook_engine.model_hub, "available", lambda *a, **k: False)
     put_diary()
     build()
     r = client.put(f"/api/scrapbook/{DATE}/page", json={

@@ -417,10 +417,13 @@ async def _divination_draw(ctx: Context) -> dict:
     }
 
 
-async def _emotion_scan(ctx: Context) -> dict:
-    """情绪分析角色用：按细分词库找出这段里的情绪、轻重和线索词。"""
-    text = str(ctx.text or "")
-    hits: list[tuple[int, str, list[str]]] = []
+def scan_emotions(text: str) -> list[tuple[int, str, list[str]]]:
+    """按细分词库找出情绪、轻重和线索词；认否定、避开歧义单字。
+
+    返回 [(命中词数, 情绪名, 线索词)]，按轻重排序。角色回应和情绪轨迹共用这一套。
+    """
+    text = str(text or "")
+    hits: list[tuple[int, int, str, list[str]]] = []
     for order, (name, words) in enumerate(EMOTION_WORDS.items()):
         found: list[str] = []
         for word in words:
@@ -438,8 +441,14 @@ async def _emotion_scan(ctx: Context) -> dict:
                 if word not in found:
                     found.append(word)
         if found:
-            hits.append((len(found), name, found))
-    hits.sort(key=lambda x: (-x[0], list(EMOTION_WORDS).index(x[1])))
+            hits.append((len(found), order, name, found))
+    hits.sort(key=lambda x: (-x[0], x[1]))
+    return [(s, n, ws) for s, _o, n, ws in hits]
+
+
+async def _emotion_scan(ctx: Context) -> dict:
+    """情绪分析角色用：按细分词库找出这段里的情绪、轻重和线索词。"""
+    hits = scan_emotions(ctx.text)
     if not hits:
         return {"ok": True, "empty": True, "top": "", "second": "", "words": "",
                 "items": [], "text": "这段里没有明显的情绪词，更像在陈述一件事。"}

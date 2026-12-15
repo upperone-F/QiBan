@@ -10,7 +10,11 @@ async function request(path, options = {}) {
   const res = await fetch(BASE + path, init)
   let data = null
   try { data = await res.json() } catch { /* 空响应 */ }
-  if (!res.ok) throw new Error((data && data.detail) || `请求失败 ${res.status}`)
+  if (!res.ok) {
+    const error = new Error((data && data.detail) || `请求失败 ${res.status}`)
+    error.status = res.status   // 调用方要按状态码分流（比如 404 表示「还没有」而不是故障）
+    throw error
+  }
   return data
 }
 
@@ -21,6 +25,21 @@ export const api = {
   diary: (date) => request(`/diaries/${date}`),
   saveDiary: (date, body) => request(`/diaries/${date}`, { method: 'PUT', body }),
   diaries: () => request('/diaries'),
+  models: () => request('/models'),
+  createModel: (body) => request('/models', { method: 'POST', body }),
+  updateModel: (id, body) => request(`/models/${id}`, { method: 'PUT', body }),
+  deleteModel: (id) => request(`/models/${id}`, { method: 'DELETE' }),
+  routeModel: (body) => request('/models/route', { method: 'POST', body }),
+  testModel: (id) => request(`/models/${id}/test`, { method: 'POST' }),
+  importEnvModel: () => request('/models/import-env', { method: 'POST' }),
+
+  emotions: (month) => request('/emotions' + (month ? `?month=${encodeURIComponent(month)}` : '')),
+  letters: () => request('/letters'),
+  letterSettings: () => request('/letters/settings'),
+  saveLetterSettings: (body) => request('/letters/settings', { method: 'PUT', body }),
+  writeLetter: (body) => request('/letters', { method: 'POST', body }),
+  readLetter: (id) => request(`/letters/${id}/read`, { method: 'POST' }),
+  deleteLetter: (id) => request(`/letters/${id}`, { method: 'DELETE' }),
   mention: (body) => request('/mentions', { method: 'POST', body }),
   deleteReply: (id) => request(`/replies/${id}`, { method: 'DELETE' }),
   regenerate: (id) => request(`/replies/${id}/regenerate`, { method: 'POST' }),

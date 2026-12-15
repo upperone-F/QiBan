@@ -1,12 +1,15 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { toPng } from 'html-to-image'
 import { api } from '../api'
+import { useToast } from '../composables/useToast'
 import ScrapbookPaper from '../components/scrapbook/ScrapbookPaper.vue'
 import StickerPalette from '../components/scrapbook/StickerPalette.vue'
 
 const route = useRoute()
 const router = useRouter()
+const { toast, toastError } = useToast()
 
 function today() {
   const d = new Date()
@@ -22,12 +25,23 @@ const missing = ref(false)
 const form = ref({ title: '', style: 'qingmo', layout: 'column', note: '', hint: '' })
 const saved = ref('')
 const paper = ref(null)
+const exporting = ref(false)
 let saveTimer = 0
 let savedTimer = 0
+let pendingStickers = null   // { date, list }：还没落库的贴纸改动
 
 const dateLabel = computed(() => {
   const [y, m, d] = date.value.split('-')
   return `${y} 年 ${+m} 月 ${+d} 日`
+})
+
+// 侧栏里改了标题、风格、版式、便签但还没点保存
+const dirty = computed(() => {
+  if (!page.value) return false
+  return form.value.title !== (page.value.title || '')
+    || form.value.style !== (page.value.style || 'qingmo')
+    || form.value.layout !== (page.value.layout || 'column')
+    || form.value.note !== (page.value.text?.note || '')
 })
 
 function syncForm() {
@@ -49,8 +63,9 @@ async function load() {
     syncForm()
   } catch (e) {
     page.value = null
-    missing.value = true
-    err.value = ''
+    // 404 是「这天还没做」，其它才是真故障，别把断网说成没有手账
+    missing.value = e.status === 404
+    err.value = missing.value ? '' : '读不到这一页：' + e.message
   } finally {
     busy.value = false
   }
@@ -58,6 +73,7 @@ async function load() {
 
 // pin=true 时按侧栏里选的版式和风格重排；否则让编排器自己挑
 async function makeBook(pin = false) {
+  await commit()
   busy.value = true
   err.value = ''
   try {
@@ -78,6 +94,7 @@ function flash(text) {
 }
 
 async function save() {
+  if (!page.value) return
   busy.value = true
   err.value = ''
   try {
@@ -88,23 +105,46 @@ async function save() {
     flash('已保存')
   } catch (e) {
     err.value = '没保存上：' + e.message
+    toastError('没保存上：' + e.message)
   } finally {
     busy.value = false
   }
 }
 
+/** 离开或重排之前，把还没落库的东西都存掉：贴纸改动 + 侧栏里改过的字段。 */
+async function commit() {
+  await flushStickers()
+  if (dirty.value) await save()
+}
+
 // 拖动贴纸后静默落库，不打断手感
 function persistStickers(list) {
   page.value = { ...page.value, mystk: list }
+  const day = date.value
+  pendingStickers = { date: day, list }
   window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(async () => {
+    pendingStickers = null
     try {
-      await api.saveScrapbookPage(date.value, { mystk: list })
+      await api.saveScrapbookPage(day, { mystk: list })
       flash('已保存')
     } catch (e) {
-      err.value = '贴纸没存上：' + e.message
+      toastError('贴纸没存上：' + e.message)
     }
   }, 500)
+}
+
+async function flushStickers() {
+  if (!pendingStickers) return
+  const { date: day, list } = pendingStickers
+  pendingStickers = null
+  window.clearTimeout(saveTimer)
+  saveTimer = 0
+  try {
+    await api.saveScrapbookPage(day, { mystk: list })
+  } catch (e) {
+    toastError('贴纸没存上：' + e.message)
+  }
 }
 
 function addSticker(s, x, y) {
@@ -129,18 +169,50 @@ function onDrop(s, clientX, clientY) {
   addSticker(s, clientX - box.left - 40, clientY - box.top - 20)
 }
 
-function goDate(next) {
+async function goDate(next) {
   if (!next || next === date.value) return
+  await commit()
   router.push('/scrapbook/' + next)
 }
 
-function goDiary() {
+// 把这一页纸存成 PNG：先取消选中，别把工具条和选中框拍进去
+async function exportImage() {
+  const el = paper.value?.el
+  if (!el || exporting.value) return
+  exporting.value = true
+  err.value = ''
+  try {
+    paper.value.deselect?.()
+    await nextTick()
+    const dataUrl = await toPng(el, {
+      pixelRatio: 2,
+      backgroundColor: getComputedStyle(el).backgroundColor,
+      cacheBust: true,
+    })
+    const link = document.createElement('a')
+    link.download = `栖伴手账-${date.value}.png`
+    link.href = dataUrl
+    link.click()
+    flash('已导出图片')
+    toast('图片已导出')
+  } catch (e) {
+    err.value = '导出失败：' + e.message
+    toastError('导出失败：' + e.message)
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function goDiary() {
+  await commit()
   router.push('/diary/' + date.value)
 }
 
 watch(() => route.params.date, (value) => {
   if (value && value !== date.value) { date.value = value; load() }
 })
+
+onBeforeUnmount(() => { commit() })
 
 onMounted(async () => {
   try { kit.value = await api.scrapbookKit() } catch { /* 清单读不到就只留默认值 */ }
@@ -190,7 +262,7 @@ onMounted(async () => {
         </section>
 
         <section class="side-card">
-          <h3>这一页</h3>
+          <h3>这一页 <span v-if="dirty" class="book-dirty">有改动还没保存</span></h3>
           <label>标题<input v-model="form.title" placeholder="这页叫什么" /></label>
           <div class="edit-row">
             <label>风格
@@ -212,6 +284,16 @@ onMounted(async () => {
             <button class="btn" :disabled="busy" @click="makeBook(false)">让编排器重排</button>
           </div>
           <p class="hint">重排会换掉自动贴的贴纸，你自己贴的和拖过的那几张会留下。</p>
+        </section>
+
+        <section class="side-card">
+          <h3>带走</h3>
+          <div class="side-actions">
+            <button class="btn" :disabled="busy || exporting" @click="exportImage">
+              {{ exporting ? '正在生成…' : '导出图片' }}
+            </button>
+          </div>
+          <p class="hint">把这一页存成 PNG 图片，可以直接发出去。</p>
         </section>
       </aside>
     </div>

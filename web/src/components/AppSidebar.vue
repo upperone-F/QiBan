@@ -16,6 +16,7 @@ const todayDate = (() => {
 const diaries = ref([])
 const books = ref([])
 const todayChars = ref(0)
+const unread = ref(0)
 const query = ref('')
 const err = ref('')
 
@@ -120,13 +121,15 @@ function go(path) {
 }
 
 async function load() {
-  const [d, b, t] = await Promise.allSettled([
+  const [d, b, t, l] = await Promise.allSettled([
     api.diaries(),
     api.scrapbooks(),
     api.diary(todayDate),
+    api.letters(),
   ])
   if (d.status === 'fulfilled') diaries.value = d.value.items || []
   if (b.status === 'fulfilled') books.value = b.value.items || []
+  if (l.status === 'fulfilled') unread.value = Number(l.value.unread) || 0
   if (t.status === 'fulfilled') {
     todayChars.value = (t.value.blocks || []).reduce(
       (n, block) => n + String(block.content || '').replace(/\s/g, '').length, 0,
@@ -136,7 +139,11 @@ async function load() {
 }
 
 watch(() => route.fullPath, load)
-onMounted(load)
+onMounted(() => {
+  load()
+  // 回信页里标了已读或删了信，红点要立刻跟着变
+  window.addEventListener('letters-changed', load)
+})
 </script>
 
 <template>
@@ -183,7 +190,12 @@ onMounted(load)
     <nav class="panel-nav">
       <button :class="{ on: active('/diary') }" @click="go('/diary/' + todayDate)">日记</button>
       <button :class="{ on: active('/scrapbook') }" @click="go('/scrapbook')">手账</button>
+      <button :class="{ on: active('/mood') }" @click="go('/mood')">情绪</button>
+      <button :class="{ on: active('/letters') }" @click="go('/letters')">
+        回信<i v-if="unread" class="nav-dot" :title="unread + ' 封没读'"></i>
+      </button>
       <button :class="{ on: active('/characters') }" @click="go('/characters')">角色</button>
+      <button :class="{ on: active('/models') }" @click="go('/models')">模型</button>
     </nav>
 
     <section class="recent">

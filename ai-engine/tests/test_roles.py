@@ -133,7 +133,7 @@ def test_08_companion_with_memory_on_does_not_crash(monkeypatch):
     from agent import character_engine
 
     put_diary()
-    monkeypatch.setattr(character_engine, "has_llm", lambda: False)
+    monkeypatch.setattr(character_engine.model_hub, "available", lambda *a, **k: False)
     result = client.post("/api/mentions", json={
         "diary_date": DATE, "block_id": "u-1", "request_id": "mem-on-companion",
         "character_ids": ["xiaoman"], "memory": True,

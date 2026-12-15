@@ -81,7 +81,10 @@ function next() {
 }
 
 async function save() {
-  if (!script.value) { err.value = '脚本还不是合法 JSON'; return }
+  // 步骤条可以随便跳着改，但交出去之前该填的还得填
+  if (!form.name.trim()) { err.value = '先给角色起个名字'; step.value = 1; return }
+  if (!form.persona.trim()) { err.value = '写两三句人格，角色才知道自己是谁'; step.value = 2; return }
+  if (!script.value) { err.value = '脚本还不是合法 JSON'; step.value = 3; return }
   saving.value = true
   err.value = ''
   try {

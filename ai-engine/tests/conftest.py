@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from agent import character_engine  # noqa: E402
+from agent import character_engine, model_hub  # noqa: E402
 from api import scrapbook  # noqa: E402
 import storage  # noqa: E402
 
@@ -21,6 +21,7 @@ def fake_tongye(monkeypatch):
     DB.clear()
     BUILDS.clear()
     character_engine.set_custom([])
+    model_hub.reset_cache()
 
     async def kv_get(collection, doc_id):
         return copy.deepcopy(DB.get((collection, doc_id)))
@@ -50,3 +51,4 @@ def fake_tongye(monkeypatch):
     monkeypatch.setattr(scrapbook.tc, "build_day", build_day)
     yield
     character_engine.set_custom([])
+    model_hub.reset_cache()

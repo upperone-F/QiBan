@@ -5,6 +5,7 @@ import { api } from '../api'
 import DiaryEditor from '../components/diary/DiaryEditor.vue'
 import BuddyStage from '../components/diary/BuddyStage.vue'
 import { useAutoSave } from '../composables/useAutoSave'
+import { useToast } from '../composables/useToast'
 
 const route = useRoute()
 const router = useRouter()
@@ -33,6 +34,7 @@ const activeBuddy = ref('')
 const stageBusy = ref(false)
 const stageToast = ref('')
 let stageToastTimer = 0
+const { toastError } = useToast()
 
 // 只存写了字的横线；有 AI 留言的空行也保留，否则留言找不到锚点
 // 末尾成片的空白横线是视觉留白，不写进数据
@@ -42,10 +44,12 @@ function meaningfulBlocks() {
   return list.length ? list : []
 }
 
-const { status, mark, flush } = useAutoSave(() => api.saveDiary(date.value, {
-  title: title.value,
-  blocks: meaningfulBlocks(),
-}))
+const { status, mark, flush } = useAutoSave(
+  (snap) => api.saveDiary(snap.date, { title: snap.title, blocks: snap.blocks }),
+  900,
+  // 存哪一天、存什么内容，在按下保存那一刻就定下来
+  () => ({ date: date.value, title: title.value, blocks: meaningfulBlocks() }),
+)
 
 const shownReplies = computed(() => hideAI.value ? replies.value.filter((r) => r.loading || r.error) : replies.value)
 const stageChars = computed(() => {
@@ -167,7 +171,7 @@ async function summonBuddy(id) {
     await api.summon(id, { date: date.value, memory: memory.value, city: city() })
     await reloadThreads()
   } catch (e) {
-    err.value = '召唤失败：' + e.message
+    toastError('召唤失败：' + e.message)
   } finally {
     stageBusy.value = false
   }
@@ -178,7 +182,7 @@ async function sendThread({ characterId, text }) {
     await api.sendThread(date.value, characterId, { text, memory: memory.value, city: city() })
     await reloadThreads()
   } catch (e) {
-    err.value = '线程回应失败：' + e.message
+    toastError('线程回应失败：' + e.message)
   }
 }
 
@@ -190,7 +194,7 @@ function openStage(id = '') {
 
 async function removeReply(id) {
   if (!id.startsWith('tmp-')) {
-    try { await api.deleteReply(id) } catch (e) { err.value = e.message; return }
+    try { await api.deleteReply(id) } catch (e) { toastError('没删掉这条留言：' + e.message); return }
   }
   replies.value = replies.value.filter((r) => r.id !== id)
 }
@@ -258,7 +262,7 @@ onMounted(async () => {
     </div>
 
     <p v-if="err" class="alert">{{ err }}</p>
-    <p v-if="busy && !scrap" class="hint">正在读这天的日记…</p>
+    <p v-if="busy" class="hint">正在读这天的日记…</p>
 
     <div class="diary-workspace">
       <DiaryEditor

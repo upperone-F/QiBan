@@ -5,7 +5,8 @@ import hashlib
 import json
 
 from agent import prompt_builder, response_policy, tools
-from config import CHARACTERS_DIR, REPLY_MODEL, has_llm
+from agent import model_hub
+from config import CHARACTERS_DIR
 from integrations import llm_client
 
 _characters: list[dict] | None = None
@@ -102,9 +103,9 @@ async def respond(character: dict, text: str, *, date: str, previous: str = "",
         memories=snippets, mode=decision["type"], context=context, branch=branch,
     )
     degraded = None
-    if has_llm():
+    if model_hub.available('reply'):
         try:
-            raw = await llm_client.chat(messages, temperature=float(character.get("temperature") or 0.8), model=REPLY_MODEL)
+            raw = await llm_client.chat(messages, temperature=float(character.get("temperature") or 0.8), purpose="reply")
             content = response_policy.clean(raw, decision["type"])
             if content:
                 return {

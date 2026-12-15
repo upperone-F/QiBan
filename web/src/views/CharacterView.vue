@@ -1,10 +1,12 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import { useToast } from '../composables/useToast'
 import CharacterCard from '../components/characters/CharacterCard.vue'
 
 const router = useRouter()
+const { toast, toastError } = useToast()
 const items = ref([])
 const subs = ref([])
 const category = ref('全部')
@@ -19,6 +21,7 @@ const city = ref('')
 const profile = ref({ gender: '', age: '', city: '', notes: '' })
 const showProfile = ref(false)
 const profileSaved = ref(false)
+const dossierEl = ref(null)
 
 const today = (() => {
   const d = new Date()
@@ -51,14 +54,14 @@ async function saveProfile() {
     if (profile.value.city) { city.value = profile.value.city; saveCity() }
     profileSaved.value = true
     setTimeout(() => { profileSaved.value = false }, 1800)
-  } catch (e) { err.value = '画像没保存：' + e.message }
+  } catch (e) { toastError('画像没保存：' + e.message) }
 }
 
 async function toggle(id) {
   try {
     const result = await api.toggleSubscription(id)
     subs.value = result.items || []
-  } catch (e) { err.value = e.message }
+  } catch (e) { toastError('订阅没改成：' + e.message) }
 }
 
 async function summon(id) {
@@ -66,7 +69,7 @@ async function summon(id) {
   try {
     await api.summon(id, { date: today, city: city.value.trim() })
     router.push(`/diary/${today}?buddy=${id}`)
-  } catch (e) { err.value = '召唤失败：' + e.message }
+  } catch (e) { toastError('召唤失败：' + e.message) }
   finally { busyId.value = '' }
 }
 
@@ -74,6 +77,9 @@ async function inspect(id) {
   selected.value = selected.value === id ? '' : id
   if (!selected.value) return
   await refreshDossier(selected.value)
+  // 档案在整页最底下，角色多的时候点开什么都看不到——直接滚过去
+  await nextTick()
+  dossierEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 async function addMemory() {
@@ -84,7 +90,8 @@ async function addMemory() {
     await api.addMemory(id, { text, kind: 'fact', date: today })
     newMemory.value = ''
     await refreshDossier(id)
-  } catch (e) { err.value = e.message }
+    toast('记下了')
+  } catch (e) { toastError('没记下：' + e.message) }
 }
 
 async function addTimer() {
@@ -93,7 +100,8 @@ async function addTimer() {
     await api.addTimer(selected.value, newTimer.value)
     newTimer.value = { text: '', due_date: '' }
     await refreshDossier(selected.value)
-  } catch (e) { err.value = e.message }
+    toast('提醒加好了')
+  } catch (e) { toastError('没加上：' + e.message) }
 }
 
 async function refreshDossier(id) {
@@ -103,13 +111,17 @@ async function refreshDossier(id) {
 }
 
 async function removeMemory(id) {
-  await api.deleteMemory(selected.value, id)
-  await refreshDossier(selected.value)
+  try {
+    await api.deleteMemory(selected.value, id)
+    await refreshDossier(selected.value)
+  } catch (e) { toastError('没删掉这条记忆：' + e.message) }
 }
 
 async function removeTimer(id) {
-  await api.deleteTimer(selected.value, id)
-  await refreshDossier(selected.value)
+  try {
+    await api.deleteTimer(selected.value, id)
+    await refreshDossier(selected.value)
+  } catch (e) { toastError('没删掉这条提醒：' + e.message) }
 }
 
 onMounted(load)
@@ -167,7 +179,7 @@ onMounted(load)
       </article>
     </div>
 
-    <section v-if="dossier" class="role-dossier">
+    <section v-if="dossier" ref="dossierEl" class="role-dossier">
       <header><b>{{ dossier.name }} · 档案</b><small>按角色隔离，不进日记正文</small></header>
       <div class="dossier-cols">
         <div>

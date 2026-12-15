@@ -18,7 +18,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from config import BUILD_MODEL, ROOT_DIR, has_llm
+from agent import model_hub
+from config import ROOT_DIR
 from integrations import llm_client
 
 KIT_FILE = ROOT_DIR / "server" / "journal-kit.json"
@@ -375,12 +376,12 @@ async def compose(date: str, day: str, lines: list[str], title: str = "", prefs:
     plan: dict | None = None
     mode = "local"
     degraded = ""
-    if has_llm():
+    if model_hub.available('build'):
         try:
             raw = await llm_client.chat(
                 [{"role": "system", "content": SYSTEM},
                  {"role": "user", "content": _prompt_user(facts, prefs)}],
-                temperature=0.6, model=BUILD_MODEL, max_tokens=700, json_mode=True,
+                temperature=0.6, max_tokens=700, json_mode=True, purpose="build",
             )
             plan, fixed = _validate(_extract(raw), facts, prefs)
             mode = "llm"

@@ -69,7 +69,7 @@ function onInput(e) {
   const caret = e.target.selectionStart ?? value.length
   const hit = value.slice(0, caret).match(/@([^\s@]{0,12})$/)
   if (hit) { showMenu.value = true; query.value = hit[1]; active.value = 0; placeMenu() }
-  else showMenu.value = false
+  else { showMenu.value = false; dropInserted() }
   grow()
   emit('update', value)
   emit('change')
@@ -119,7 +119,7 @@ function eraseMarker(dir) {
 }
 
 function onKeydown(e) {
-  if (e.key === 'Escape' && showMenu.value) { e.preventDefault(); showMenu.value = false; return }
+  if (e.key === 'Escape' && showMenu.value) { e.preventDefault(); showMenu.value = false; dropInserted(); return }
   if (e.key === 'Backspace' || e.key === 'Delete') {
     const dir = e.key === 'Backspace' ? 'back' : 'forward'
     if (eraseMarker(dir)) { e.preventDefault(); return }
@@ -147,6 +147,7 @@ function pick(char) {
   const caret = el.selectionStart ?? value.length
   const hit = value.slice(0, caret).match(/@([^\s@]{0,12})$/)
   showMenu.value = false
+  insertedAt = -1
   if (!hit) return
   // 标记必须落回用户敲 @ 的位置，不能挪到整行末尾
   const at = caret - hit[0].length
@@ -167,16 +168,51 @@ function pick(char) {
   })
 }
 
+// 从「@ 邀请角色」按钮进来时，这一行还没有 @，先补一个，点了角色才有落点；
+// 最后没选就把补的这个 @ 收回去，不给日记留脏字符。
+let insertedAt = -1
+
+function dropInserted() {
+  const at = insertedAt
+  insertedAt = -1
+  const el = ta.value
+  if (at < 0 || !el) return
+  const value = el.value
+  if (value[at] !== '@' || /^@[^\s@]/.test(value.slice(at))) return
+  const next = value.slice(0, at) + value.slice(at + 1)
+  el.value = next
+  emit('update', next)
+  emit('change')
+}
+
 function openMenu(at) {
+  const el = ta.value
+  if (!el) return
+  const value = el.value
+  const caret = Math.min(typeof at === 'number' ? at : (el.selectionStart ?? value.length), value.length)
+  const hit = value.slice(0, caret).match(/@([^\s@]{0,12})$/)
+  let pos = caret
+  if (!hit) {
+    const next = value.slice(0, caret) + '@' + value.slice(caret)
+    el.value = next
+    pos = caret + 1
+    insertedAt = caret
+    emit('update', next)
+    emit('change')
+  }
   showMenu.value = true
-  query.value = ''
+  query.value = hit ? hit[1] : ''
   active.value = 0
   showAll.value = false
   placeMenu()
-  const el = ta.value
-  if (!el) return
   el.focus()
-  if (typeof at === 'number') el.setSelectionRange(at, at)
+  el.setSelectionRange(pos, pos)
+}
+
+function closeMenu() {
+  if (!showMenu.value) return
+  showMenu.value = false
+  dropInserted()
 }
 
 function toggleShowAll() {
@@ -205,6 +241,7 @@ watch(() => props.block.content, () => nextTick(grow))
       :placeholder="showPlaceholder ? '顺着横线往下写…' : ''"
       @input="onInput"
       @keydown="onKeydown"
+      @blur="closeMenu"
     ></textarea>
     <MentionMenu
       v-if="showMenu"

@@ -2,8 +2,10 @@
 import { ref } from 'vue'
 import { RouterView } from 'vue-router'
 import AppSidebar from './components/AppSidebar.vue'
+import { useToast } from './composables/useToast'
 
 const mobileOpen = ref(false)
+const { toasts, dismiss } = useToast()
 </script>
 
 <template>
@@ -16,6 +18,13 @@ const mobileOpen = ref(false)
     <div class="content-shell">
       <main><RouterView /></main>
       <footer>栖伴 · 写在自己的本子上</footer>
+    </div>
+
+    <div class="toast-stack" role="status" aria-live="polite">
+      <button
+        v-for="t in toasts" :key="t.id" class="toast" :class="t.kind"
+        title="点一下关掉" @click="dismiss(t.id)"
+      >{{ t.text }}</button>
     </div>
   </div>
 </template>

@@ -13,6 +13,7 @@ const emit = defineEmits(['update:activeId', 'close', 'summon', 'send'])
 
 const draft = ref('')
 const sending = ref(false)
+const listEl = ref(null)
 
 // 悬浮窗位置：拖动标题栏即可移动，记住上次放的地方
 const POS_KEY = 'tongye-thread-pos'
@@ -100,6 +101,12 @@ watch(visible, (list) => {
   if (first) emit('update:activeId', first.id)
 }, { immediate: true })
 
+// 换人或来了新消息，视线直接落到最新那句，不用自己往下扒拉
+watch(() => `${props.activeId}:${thread.value?.items?.length || 0}`, async () => {
+  await nextTick()
+  if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight
+})
+
 function badge(item) {
   if (item.mode === 'safety') return '安全提示'
   if (item.mode === 'demo') return '演示回应'
@@ -158,7 +165,7 @@ async function submit() {
         <span>{{ active.tag || active.category }}</span>
       </div>
 
-      <div class="thread-list">
+      <div ref="listEl" class="thread-list">
         <p v-if="!thread?.items?.length" class="stage-empty">
           {{ active.name }} 还没说话。写一句后 @ 他，或者点上面的召唤。
         </p>

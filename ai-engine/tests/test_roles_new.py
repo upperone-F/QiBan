@@ -110,8 +110,8 @@ def test_aqian_summon_card_carries_disclaimer():
 
 def test_zhiwei_summon_scans_the_diary_not_the_summon_line(monkeypatch):
     """from 生效：情绪切片必须来自日记正文，而不是那句召唤语。"""
-    monkeypatch.setattr(script_engine, "has_llm", lambda: False)
-    monkeypatch.setattr(character_engine, "has_llm", lambda: False)
+    monkeypatch.setattr(script_engine.model_hub, "available", lambda *a, **k: False)
+    monkeypatch.setattr(character_engine.model_hub, "available", lambda *a, **k: False)
     client.put(f"/api/diaries/{DATE}", json={
         "title": "周三",
         "blocks": [{"id": "u-1", "type": "user", "content": "今天一直很担心下周的事，整个人都绷着。"}],
@@ -126,7 +126,7 @@ def test_zhiwei_summon_scans_the_diary_not_the_summon_line(monkeypatch):
 
 def test_shiyi_never_invents_an_old_line(monkeypatch):
     """记忆关着时，拾遗不许引用任何旧句子。"""
-    monkeypatch.setattr(character_engine, "has_llm", lambda: False)
+    monkeypatch.setattr(character_engine.model_hub, "available", lambda *a, **k: False)
     client.put(f"/api/diaries/{DATE}", json={
         "title": "周三",
         "blocks": [{"id": "u-1", "type": "user", "content": "又是加班到十点的一天。"}],
