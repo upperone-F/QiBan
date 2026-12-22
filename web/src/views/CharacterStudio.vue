@@ -144,7 +144,7 @@ async function save() {
       <label>脚本 JSON（onSummon 召唤 / onMention @ 邀请）
         <textarea v-model="form.scriptText" rows="14" spellcheck="false" class="code"></textarea>
       </label>
-      <p class="hint">动作：await（取工具结果）· print（说一句）· card（做张卡片）· learn（留下记忆）· llm（交给模型）。模板里用 <code v-pre>{{变量名.字段}}</code> 引用结果。</p>
+      <p class="hint">动作：await（取工具结果）· print / card（把内容并进线索）· learn（留下记忆）· llm / respond（交给模型写回应）。每个角色每次只出一条回应。模板里用 <code v-pre>{{变量名.字段}}</code> 引用结果。</p>
     </section>
 
     <p v-if="err" class="alert">{{ err }}</p>

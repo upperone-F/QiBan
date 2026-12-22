@@ -1,11 +1,25 @@
 """Zigi 式角色能力回归：脚本召唤、同段多 @、独立线程、记忆与自建角色。"""
 from fastapi.testclient import TestClient
 
-from agent import tools
+from agent import model_hub, tools
+from integrations import llm_client
 from main import app
 
 client = TestClient(app)
 DATE = "2026-12-06"
+
+
+def fake_model(monkeypatch, reply="我看到这一段了。", available=True):
+    """把模型换成录音机：既不联网，又能检查线索有没有真的送到模型面前。"""
+    seen: list[str] = []
+
+    async def fake_chat(messages, **kwargs):
+        seen.append("\n".join(str(m.get("content") or "") for m in messages))
+        return reply
+
+    monkeypatch.setattr(llm_client, "chat", fake_chat)
+    monkeypatch.setattr(model_hub, "available", lambda *a, **k: available)
+    return seen
 
 
 def put_diary():
@@ -45,8 +59,9 @@ def test_02_multi_mention_one_block_independent_replies():
     assert all(len(t["items"]) == 1 for t in threads)
 
 
-def test_03_summon_runs_pal_script_with_card(monkeypatch):
+def test_03_summon_runs_pal_script_then_one_model_reply(monkeypatch):
     put_diary()
+    seen = fake_model(monkeypatch, "北京今天晴，12℃，出门带件薄外套。")
 
     async def fake_weather(date, city):
         return {"ok": True, "city": city or "北京", "temp": "12℃", "range": "8~15℃",
@@ -56,24 +71,27 @@ def test_03_summon_runs_pal_script_with_card(monkeypatch):
     result = client.post("/api/characters/weather/summon", json={"date": DATE, "city": "北京"})
     assert result.status_code == 200
     replies = result.json()["replies"]
-    assert len(replies) == 2
-    assert "12℃" in replies[0]["content"]
-    assert replies[1]["card"]["kind"] == "weather"
-    assert replies[1]["reply_to_block_id"] == ""
+    assert len(replies) == 1, "脚本只查线索，留言只有模型那一条"
+    assert not replies[0].get("card"), "不再出脚本动作卡"
+    assert replies[0]["mode"] == "llm"
+    assert replies[0]["reply_to_block_id"] == ""
+    assert seen and "12℃" in seen[0], "天气线索必须送到模型面前"
     doc = client.get(f"/api/diaries/{DATE}").json()
     assert doc["blocks"][0]["content"].startswith("今天花了 32 元")
 
 
 def test_04_bookkeeper_learns_and_queries(monkeypatch):
     put_diary()
-    monkeypatch.setattr(tools, "has_llm", lambda: False, raising=False)
+    seen = fake_model(monkeypatch, "这一笔我记下了。")
     r = client.post("/api/mentions", json={
         "diary_date": DATE, "block_id": "u-1", "request_id": "ledger-1",
         "character_ids": ["ben"],
     }).json()["reply"]
-    assert "32.00 元" in r["content"]
+    assert r["mode"] == "llm" and not r.get("card")
+    assert seen and "32.00 元" in seen[0], "账本线索必须送到模型面前"
     summary = client.post("/api/characters/ben/summon", json={"date": DATE}).json()["replies"]
-    assert "32.00 元" in summary[0]["content"]
+    assert len(summary) == 1 and not summary[0].get("card")
+    assert "32.00 元" in seen[-1]
     memories = client.get("/api/characters/ben/memories").json()["items"]
     assert memories and memories[0]["kind"] == "ledger"
     assert client.delete(f"/api/characters/ben/memories/{memories[0]['id']}").status_code == 200

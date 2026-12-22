@@ -6,12 +6,26 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
-from agent import character_engine, script_engine, tools
+from agent import character_engine, model_hub, script_engine, tools
+from integrations import llm_client
 from main import app
 
 client = TestClient(app)
 DATE = "2026-12-09"
 NEW_ROLES = ("mobai", "gewu", "aqian", "zhiwei", "shiyi", "changhe")
+
+
+def fake_model(monkeypatch, reply="我看到这一段了。"):
+    """把模型换成录音机：既不联网，又能检查线索有没有真的送到模型面前。"""
+    seen: list[str] = []
+
+    async def fake_chat(messages, **kwargs):
+        seen.append("\n".join(str(m.get("content") or "") for m in messages))
+        return reply
+
+    monkeypatch.setattr(llm_client, "chat", fake_chat)
+    monkeypatch.setattr(model_hub, "available", lambda *a, **k: True)
+    return seen
 
 
 def run(name: str, **kwargs):
@@ -96,32 +110,30 @@ def test_new_characters_are_valid_and_declare_their_tools():
     assert any(s.get("tool") == "diary.search" for s in shiyi["script"]["onMention"])
 
 
-def test_aqian_summon_card_carries_disclaimer():
+def test_aqian_summon_passes_disclaimer_to_model(monkeypatch):
+    seen = fake_model(monkeypatch, "签推到你面前了，仅供玩味。")
     r = client.post("/api/characters/aqian/summon", json={"date": DATE, "memory": False})
     assert r.status_code == 200
     replies = r.json()["replies"]
-    cards = [x["card"] for x in replies if x.get("card")]
-    assert cards and cards[0]["kind"] == "sign"
-    assert tools.DIVINATION_NOTE in cards[0]["data"]["说明"]
-    assert any(tools.DIVINATION_NOTE in x["content"] for x in replies)
+    assert len(replies) == 1 and not replies[0].get("card"), "只留一条模型回应"
+    assert seen and tools.DIVINATION_NOTE in seen[0], "免责声明必须跟着线索进模型"
     memories = client.get("/api/characters/aqian/memories").json()["items"]
     assert memories and "抽到" in memories[0]["text"]
 
 
 def test_zhiwei_summon_scans_the_diary_not_the_summon_line(monkeypatch):
     """from 生效：情绪切片必须来自日记正文，而不是那句召唤语。"""
-    monkeypatch.setattr(script_engine.model_hub, "available", lambda *a, **k: False)
-    monkeypatch.setattr(character_engine.model_hub, "available", lambda *a, **k: False)
+    seen = fake_model(monkeypatch, "这一段里焦虑更重一些。")
     client.put(f"/api/diaries/{DATE}", json={
         "title": "周三",
         "blocks": [{"id": "u-1", "type": "user", "content": "今天一直很担心下周的事，整个人都绷着。"}],
     })
     r = client.post("/api/characters/zhiwei/summon", json={"date": DATE, "memory": False})
     assert r.status_code == 200
-    cards = [x["card"] for x in r.json()["replies"] if x.get("card")]
-    assert cards, "应该出一张情绪切片卡"
-    assert cards[0]["data"]["主情绪"] == "焦虑"
-    assert "担心" in cards[0]["data"]["线索词"]
+    replies = r.json()["replies"]
+    assert len(replies) == 1 and not replies[0].get("card")
+    assert seen, "情绪切片必须交给模型写回应"
+    assert "焦虑" in seen[0] and "担心" in seen[0], "线索要来自日记正文"
 
 
 def test_shiyi_never_invents_an_old_line(monkeypatch):

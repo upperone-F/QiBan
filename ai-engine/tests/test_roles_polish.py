@@ -9,8 +9,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import storage  # noqa: E402
-from agent import character_engine, script_engine, tools  # noqa: E402
+from agent import character_engine, model_hub, script_engine, tools  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from integrations import llm_client  # noqa: E402
 from main import app  # noqa: E402
 
 client = TestClient(app)
@@ -61,12 +62,21 @@ def test_profile_roundtrip_and_readonly_tool():
     assert tools.REGISTRY["user.profile"].scope == "shared"
 
 
-def test_weather_summon_uses_profile_without_key():
+def test_weather_summon_uses_profile_without_key(monkeypatch):
+    seen: list[str] = []
+
+    async def fake_chat(messages, **kwargs):
+        seen.append("\n".join(str(m.get("content") or "") for m in messages))
+        return "杭州今天记得带件外套。"
+
+    monkeypatch.setattr(llm_client, "chat", fake_chat)
+    monkeypatch.setattr(model_hub, "available", lambda *a, **k: True)
     client.put("/api/profile", json={"city": "杭州", "notes": "怕温差"})
     r = client.post("/api/characters/weather/summon", json={"date": DATE, "memory": False})
     assert r.status_code == 200
-    cards = [x["card"]["data"] for x in r.json()["replies"] if x.get("card")]
-    assert any("画像" in c and "杭州" in str(c["画像"]) for c in cards)
+    replies = r.json()["replies"]
+    assert len(replies) == 1 and not replies[0].get("card")
+    assert seen and "杭州" in seen[0], "画像线索必须送到模型面前"
 
 
 def test_all_character_json_are_valid():

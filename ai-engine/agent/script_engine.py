@@ -1,10 +1,12 @@
-"""PAL 式角色脚本执行器：await 取上下文 / print 精准输出 / learn 留下记忆。
+"""PAL 式角色脚本执行器：await 取上下文 / learn 留下记忆 / 回应一律交给模型。
 
 await 可以带 from：把前面某一步查到的内容（比如整页日记）当作这一步的输入，
 这样情绪分析、选句、历史检索在「召唤」时分析的是日记本身，而不是召唤语。
 
-脚本只描述「先做什么、再说什么」，不直接写数据库以外的任何东西；
-每一步都可降级，模型没连上也能把角色动作走完。
+脚本只负责「先查什么」：await 取线索、learn 留记忆；
+print / card 只把内容并进线索，不再单独出一条留言。
+每个角色每次只出一条回应，正文一律由模型写（respond / llm 步，
+或把线索交给统一回应链），模型没连上时降级成角色自己的语气库短句。
 """
 from __future__ import annotations
 
@@ -35,6 +37,19 @@ def resolve(value, ctx: dict):
     if isinstance(value, list):
         return [resolve(v, ctx) for v in value]
     return value
+
+
+def branch_of(ctx: dict, notes: list[str] | None = None) -> str:
+    """把脚本查到的线索拼成给模型看的背景，并提醒事实以原文为准。"""
+    lines = [
+        f"{k}：{v.get('text', '')}" for k, v in ctx.items()
+        if isinstance(v, dict) and str(k) not in ("date", "text", "previous", "name")
+    ]
+    lines += [f"脚本原文：{n}" for n in (notes or [])]
+    lines = [x for x in lines if x.strip()]
+    if lines:
+        lines.append("以上线索由工具查得，其中涉及的事实（金额、天气、牌面、日期、引用）需要提到时原样采用，不要改写或编造。")
+    return "\n".join(lines)
 
 
 def validate_script(script, character: dict | None = None) -> list[str]:
@@ -72,7 +87,11 @@ def validate_script(script, character: dict | None = None) -> list[str]:
 async def run(character: dict, trigger: str, *, date: str, text: str = "",
               previous: str = "", memory_enabled: bool = False,
               city: str = "") -> dict | None:
-    """没有脚本的角色返回 None，调用方回退到普通 @ 回应。"""
+    """没有脚本的角色返回 None，调用方回退到普通 @ 回应。
+
+    返回的 beats 恒为一条：要么是脚本里 respond / llm 步写出的模型回应，
+    要么是脚本只查了线索、没写回应步时把线索交给统一回应链写出的模型回应。
+    """
     script = character.get("script") or {}
     steps = script.get(trigger) if isinstance(script, dict) else None
     if not isinstance(steps, list) or not steps:
@@ -80,7 +99,7 @@ async def run(character: dict, trigger: str, *, date: str, text: str = "",
 
     guard = await response_guard(text)
     if guard:
-        return {"beats": [{"content": guard, "kind": "text", "mode": "safety"}], "learned": 0, "mode": "script"}
+        return {"beats": [{"content": guard, "kind": "text", "mode": "safety"}], "learned": 0, "mode": "safety"}
 
     ctx = {
         "date": date, "text": text, "previous": previous,
@@ -88,6 +107,7 @@ async def run(character: dict, trigger: str, *, date: str, text: str = "",
     }
     allowed = tools.allowed_for(character)
     beats: list[dict] = []
+    notes: list[str] = []
     learned = 0
     mode = "script"
 
@@ -120,24 +140,11 @@ async def run(character: dict, trigger: str, *, date: str, text: str = "",
             ctx[alias + "Text"] = result.get("text", "")
             continue
 
-        if op == "print":
+        if op in ("print", "card"):
+            # 不再单独出留言：内容并进线索，交给模型在回应里自然带到
             content = str(resolve(step.get("text", ""), ctx)).strip()
             if content:
-                beats.append({"content": content, "kind": "text", "mode": "script"})
-            continue
-
-        if op == "card":
-            content = str(resolve(step.get("text", ""), ctx)).strip()
-            if content:
-                beats.append({
-                    "content": content, "kind": "card", "mode": "script",
-                    "card": {
-                        "kind": step.get("kind") or "note",
-                        "title": str(resolve(step.get("title") or "便签", ctx)),
-                        "text": content,
-                        "data": resolve(step.get("data") or {}, ctx),
-                    },
-                })
+                notes.append(content)
             continue
 
         if op == "learn":
@@ -155,10 +162,7 @@ async def run(character: dict, trigger: str, *, date: str, text: str = "",
         if op == "respond":
             # 差异化分支：前面 await 到的线索交给统一回应链，安全/清洗/降级都不重写。
             from agent.character_engine import respond as _respond
-            branch = "\n".join(
-                f"{k}：{v.get('text', '')}" for k, v in ctx.items()
-                if isinstance(v, dict) and str(k) not in ("date", "text", "previous", "name")
-            )
+            branch = branch_of(ctx, notes)
             hint = str(resolve(step.get("text") or step.get("instruction") or "", ctx)).strip()
             if hint:
                 branch = (branch + "\n" + hint).strip()
@@ -206,7 +210,21 @@ async def run(character: dict, trigger: str, *, date: str, text: str = "",
             beats.append({"content": content, "kind": "text", "mode": "llm" if raw else mode})
             continue
 
-    return {"beats": beats, "learned": learned, "mode": mode}
+    if not beats:
+        # 脚本只查了线索、没写回应步：把线索交给统一回应链，回应照样由模型写
+        from agent.character_engine import respond as _respond
+        result = await _respond(
+            character, text, date=date, previous=previous,
+            memory_enabled=memory_enabled, context=previous, branch=branch_of(ctx, notes),
+        )
+        beats.append({
+            "content": result.get("content", ""),
+            "kind": result.get("responseType", "companion"),
+            "mode": result.get("mode", "demo"),
+        })
+
+    beat = beats[0]  # 每个角色每次只留一条回应
+    return {"beats": [beat], "learned": learned, "mode": beat.get("mode") or mode}
 
 
 async def response_guard(text: str) -> str:
